@@ -4,6 +4,38 @@ A full-screen **now-playing display for Android**: synced lyrics, the artist's C
 
 It is a native Android take on the look of [Velours](https://github.com/Beerus57/spicetify-velours), a Spicetify theme for the desktop Spotify client. Spotwall shares no code with Velours and uses Spotify's public Web API, so it doesn't need the desktop app.
 
+## Screenshots
+
+Landscape is the main layout, built for a phone or tablet standing on a desk.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/01-lyrics.jpg" alt="Synced lyrics with the cover blended into the background"></td>
+    <td width="50%"><img src="docs/screenshots/02-idle.jpg" alt="Idle mode: only title, artist and the seek bar remain"></td>
+  </tr>
+  <tr>
+    <td><sub><b>Synced lyrics.</b> The cover dissolves into tones taken from its own edges; the current line glows and fills as it is sung.</sub></td>
+    <td><sub><b>Idle mode.</b> A few seconds without a touch and the controls fade out; the title, artist and seek bar glide down to the bottom.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/03-full-screen.jpg" alt="Full-screen picture with the player at the bottom left"></td>
+    <td width="50%"><img src="docs/screenshots/04-settings.jpg" alt="Quick settings panel"></td>
+  </tr>
+  <tr>
+    <td><sub><b>Full screen.</b> With no lyrics (or with the lyrics panel hidden) the picture spreads over the whole screen.</sub></td>
+    <td><sub><b>Quick settings.</b> Long-press anywhere. Canvas, lyrics glow, accent tint, text size, volume and more.</sub></td>
+  </tr>
+</table>
+
+It also works in portrait:
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/05-portrait.jpg" alt="Portrait layout with lyrics over the cover"></td>
+    <td width="50%"><img src="docs/screenshots/06-portrait-settings.jpg" alt="Settings as a bottom sheet in portrait"></td>
+  </tr>
+</table>
+
 ## Features
 
 - **Blended artwork.** The cover (or Canvas video) dissolves at both sides into tones sampled from the cover's own edges, so the art, the background and the lyrics read as one surface.
@@ -110,7 +142,7 @@ app/src/main/java/app/spotwall/
 
 ## Disclaimer
 
-Spotwall is an independent hobby project. It is not affiliated with or endorsed by Spotify, Apple, or any project listed below. "Spotify" is a trademark of Spotify AB. Review the [Spotify Developer Policy](https://developer.spotify.com/policy) before distributing anything built on it.
+Spotwall is an independent hobby project. It is not affiliated with or endorsed by Spotify, Apple, or any project listed below. "Spotify" is a trademark of Spotify AB. The album artwork in the screenshots belongs to the respective artists and labels and is shown only to illustrate the app. Review the [Spotify Developer Policy](https://developer.spotify.com/policy) before distributing anything built on it.
 
 ## License
 
