@@ -13,7 +13,11 @@ import app.spotwall.ui.Oklch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class Cover(val image: ImageBitmap, val look: Look)
+/**
+ * [look] is the natural look for this cover. For a light cover, [darkAlternative] is the same cover given the dark
+ * theme with an accent taken from its darker colours; the "keep dark" setting chooses between the two.
+ */
+class Cover(val image: ImageBitmap, val look: Look, val darkAlternative: Look? = null)
 
 /** Downloads and decodes cover art. RGB_565 halves memory, which matters on old tablets. */
 class CoverRepository {
@@ -24,7 +28,7 @@ class CoverRepository {
         covers.get(url)?.let { return it }
         val bytes = Http.getBytes(url) ?: return null
         val cover = withContext(Dispatchers.Default) {
-            decode(bytes, maxSide = 1024)?.let { Cover(it.asImageBitmap(), lookFrom(it)) }
+            decode(bytes, maxSide = 1024)?.let { bmp -> lookFrom(bmp).let { (look, dark) -> Cover(bmp.asImageBitmap(), look, dark) } }
         } ?: return null
         covers.put(url, cover)
         return cover
@@ -56,13 +60,13 @@ class CoverRepository {
      * Also samples the cover's left and right edge colors, which the backdrop extends the picture into, and
      * decides whether the whole screen should be light or dark from the cover's overall brightness.
      */
-    private fun lookFrom(bitmap: Bitmap): Look {
+    private fun lookFrom(bitmap: Bitmap): Pair<Look, Look?> {
         val palette = Palette.from(bitmap).maximumColorCount(16).resizeBitmapArea(96 * 96).generate()
         val swatch = palette.vibrantSwatch
             ?: palette.lightVibrantSwatch
             ?: palette.dominantSwatch
             ?: palette.mutedSwatch
-            ?: return DefaultLook
+            ?: return DefaultLook to null
         val (_, chroma, hue) = Oklch.fromArgb(swatch.rgb)
 
         val grid = Bitmap.createScaledBitmap(bitmap, GRID, GRID, true)
@@ -74,8 +78,9 @@ class CoverRepository {
         val light = overallL >= LIGHT_COVER_L
         fun argb(l: Float, c: Float, h: Float) = androidx.compose.ui.graphics.Color(Oklch.toArgb(l, c, h))
         val accentChroma = if (chroma < 0.03f) chroma else chroma.coerceIn(0.06f, 0.17f)
-        return if (light) {
-            Look(
+
+        if (light) {
+            val lightLook = Look(
                 accent = argb(0.50f, accentChroma, hue),
                 bg = argb(0.90f, minOf(chroma * 0.3f, 0.04f), hue),
                 bgDeep = argb(0.95f, minOf(chroma * 0.2f, 0.025f), hue),
@@ -83,15 +88,38 @@ class CoverRepository {
                 right = argb(0.92f, minOf(rightLch[1] * 0.4f, 0.05f), rightLch[2]),
                 light = true,
             )
-        } else {
-            Look(
-                accent = argb(0.80f, accentChroma, hue),
-                bg = argb(0.21f, minOf(chroma * 0.4f, 0.05f), hue),
-                bgDeep = argb(0.13f, minOf(chroma * 0.3f, 0.035f), hue),
-                left = argb((leftLch[0] * 0.75f).coerceIn(0.26f, 0.52f), (leftLch[1] * 1.1f).coerceAtMost(0.13f), leftLch[2]),
-                right = argb((rightLch[0] * 0.7f).coerceIn(0.20f, 0.38f), (rightLch[1] * 1.3f).coerceAtMost(0.12f), rightLch[2]),
-            )
+            return lightLook to darkAlternativeFor(palette, swatch.rgb, leftLch, rightLch)
         }
+        val darkLook = Look(
+            accent = argb(0.80f, accentChroma, hue),
+            bg = argb(0.21f, minOf(chroma * 0.4f, 0.05f), hue),
+            bgDeep = argb(0.13f, minOf(chroma * 0.3f, 0.035f), hue),
+            left = argb((leftLch[0] * 0.75f).coerceIn(0.26f, 0.52f), (leftLch[1] * 1.1f).coerceAtMost(0.13f), leftLch[2]),
+            right = argb((rightLch[0] * 0.7f).coerceIn(0.20f, 0.38f), (rightLch[1] * 1.3f).coerceAtMost(0.12f), rightLch[2]),
+        )
+        return darkLook to null
+    }
+
+    /**
+     * The dark theme for a light cover. The usual accent picker favours the cover's most vivid swatch, which on a
+     * bright cover is pale and washes out on a dark screen, so this one uses the darker swatches (dark vibrant, then
+     * dark muted) for the accent. The edge tones keep the cover's own hue but are deepened; edges too pale to carry
+     * a hue borrow the dark swatch's.
+     */
+    private fun darkAlternativeFor(palette: Palette, fallbackRgb: Int, leftLch: FloatArray, rightLch: FloatArray): Look {
+        val dark = palette.darkVibrantSwatch?.rgb ?: palette.darkMutedSwatch?.rgb ?: fallbackRgb
+        val (_, dChroma, dHue) = Oklch.fromArgb(dark)
+        fun argb(l: Float, c: Float, h: Float) = androidx.compose.ui.graphics.Color(Oklch.toArgb(l, c, h))
+        val accentChroma = if (dChroma < 0.03f) dChroma else dChroma.coerceIn(0.08f, 0.17f)
+        fun hueOf(lch: FloatArray) = if (lch[1] >= 0.025f) lch[2] else dHue
+        fun chromaOf(lch: FloatArray) = if (lch[1] >= 0.025f) lch[1] else dChroma
+        return Look(
+            accent = argb(0.68f, accentChroma, dHue),
+            bg = argb(0.21f, minOf(dChroma * 0.4f, 0.05f), dHue),
+            bgDeep = argb(0.13f, minOf(dChroma * 0.3f, 0.035f), dHue),
+            left = argb(0.30f, (chromaOf(leftLch) * 1.5f).coerceIn(0.04f, 0.12f), hueOf(leftLch)),
+            right = argb(0.20f, (chromaOf(rightLch) * 1.3f).coerceIn(0.03f, 0.10f), hueOf(rightLch)),
+        )
     }
 
     /** Mean color of columns [from, to) of a small grid bitmap. */

@@ -115,9 +115,11 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
     val look = remember { LookState(DefaultLook) }
     val clock = remember { PositionClock(vm.playback) }
     LaunchedEffect(clock) { clock.run() }
-    LaunchedEffect(cover) { look.animateTo(cover?.look ?: DefaultLook) }
+    // A light cover can be kept dark: same cover, dark theme, accent from its darker colours.
+    val coverLook = if (settings.forceDark) cover?.darkAlternative ?: cover?.look else cover?.look
+    LaunchedEffect(coverLook) { look.animateTo(coverLook ?: DefaultLook) }
     // Switch the ink at the midpoint of the background fade so text never sits on the wrong tone for long.
-    val wantLight = cover?.look?.light ?: false
+    val wantLight = coverLook?.light ?: false
     LaunchedEffect(wantLight) {
         if (Ink.light != wantLight) {
             delay(350)
@@ -300,6 +302,7 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
                 onAwake = vm.settings::setKeepAwake,
                 onAutoHide = vm.settings::setAutoHide,
                 onShadows = vm.settings::setShadows,
+                onForceDark = vm.settings::setForceDark,
                 onAppFont = { vm.applyFont(false, it) },
                 onLyricsFont = { vm.applyFont(true, it) },
                 onScale = vm.settings::setLyricsScale,

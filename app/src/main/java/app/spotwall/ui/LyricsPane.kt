@@ -211,11 +211,11 @@ private fun LyricRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(click)
-            // ModulateAlpha fades each draw instead of rendering the row into a buffer first, so the glow can spill
-            // past the row's edges without being cropped while the row fades in or out.
             .graphicsLayer {
                 this.alpha = alpha
-                compositingStrategy = CompositingStrategy.ModulateAlpha
+                // A normal row fades as one group, so overlapping glyphs can't show seams. The active row fades per
+                // draw instead, because a group layer would crop the glow at the row's edges.
+                compositingStrategy = if (isActive) CompositingStrategy.ModulateAlpha else CompositingStrategy.Offscreen
             }
             // Horizontal room inside the layer so the glow is not clipped while a line fades.
             .padding(horizontal = GLOW_ROOM, vertical = 12.dp),
@@ -345,7 +345,9 @@ private fun KaraokeText(text: String, progress: () -> Float, fontSize: TextUnit,
     val family = Fonts.lyrics
     val softGlow = glow != null && SoftShadowSupported
     val base = remember(fontSize, ink, family, glow, softGlow) {
-        lyricStyle(TextPrimary.copy(alpha = 0.62f), fontSize).let {
+        // Opaque glyphs: the 62% is applied to the whole text as one layer below, so overlapping glyphs
+        // (Devanagari's connected top bars, Arabic joins, ...) are not blended twice into bright seams.
+        lyricStyle(TextPrimary, fontSize).let {
             // Below Android 12 there is no blur effect; fall back to a plain halo on the dim layer.
             if (glow != null && !SoftShadowSupported) it.copy(shadow = Shadow(glow.copy(alpha = 0.9f), Offset.Zero, fontPx * 0.55f)) else it
         }
@@ -365,7 +367,16 @@ private fun KaraokeText(text: String, progress: () -> Float, fontSize: TextUnit,
         Modifier
     }
     Box(modifier.then(glowModifier)) {
-        if (phase != Phase.Done) BasicText(text, style = base)
+        if (phase != Phase.Done) {
+            BasicText(
+                text,
+                style = base,
+                modifier = Modifier.graphicsLayer {
+                    alpha = 0.62f
+                    compositingStrategy = CompositingStrategy.Offscreen
+                },
+            )
+        }
         if (phase != Phase.Ahead) {
             BasicText(
                 text,

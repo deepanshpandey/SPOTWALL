@@ -16,6 +16,8 @@ data class SettingsState(
     val keepAwake: Boolean = true,
     val autoHide: Boolean = true,
     val shadows: Boolean = true,
+    /** Keep the dark theme on light covers (with an accent from the cover's darker colours). */
+    val forceDark: Boolean = false,
     /** The first-run intro has been shown (or skipped). */
     val seenIntro: Boolean = false,
     /** Google Fonts family names; empty keeps the system font. */
@@ -48,6 +50,7 @@ class Settings(context: Context) {
             keepAwake = prefs.getBoolean(AWAKE, true),
             autoHide = prefs.getBoolean(AUTOHIDE, true),
             shadows = prefs.getBoolean(SHADOWS, true),
+            forceDark = prefs.getBoolean(FORCE_DARK, false),
             seenIntro = prefs.getBoolean(SEEN_INTRO, false),
             appFont = prefs.getString(APP_FONT, "").orEmpty(),
             lyricsFont = prefs.getString(LYRICS_FONT, "").orEmpty(),
@@ -63,6 +66,7 @@ class Settings(context: Context) {
     fun setAppFont(v: String) = update({ copy(appFont = v) }) { putString(APP_FONT, v) }
     fun setLyricsFont(v: String) = update({ copy(lyricsFont = v) }) { putString(LYRICS_FONT, v) }
     fun setSeenIntro(v: Boolean) = update({ copy(seenIntro = v) }) { putBoolean(SEEN_INTRO, v) }
+    fun setForceDark(v: Boolean) = update({ copy(forceDark = v) }) { putBoolean(FORCE_DARK, v) }
     fun setShadows(v: Boolean) = update({ copy(shadows = v) }) { putBoolean(SHADOWS, v) }
     fun setAutoHide(v: Boolean) = update({ copy(autoHide = v) }) { putBoolean(AUTOHIDE, v) }
     fun setKeepAwake(v: Boolean) = update({ copy(keepAwake = v) }) { putBoolean(AWAKE, v) }
@@ -87,6 +91,7 @@ class Settings(context: Context) {
         const val AWAKE = "awake"
         const val AUTOHIDE = "autohide"
         const val SHADOWS = "shadows"
+        const val FORCE_DARK = "force_dark"
         const val SEEN_INTRO = "seen_intro"
         const val APP_FONT = "app_font"
         const val LYRICS_FONT = "lyrics_font"

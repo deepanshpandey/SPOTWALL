@@ -86,6 +86,7 @@ class SheetActions(
     val onAwake: (Boolean) -> Unit,
     val onAutoHide: (Boolean) -> Unit,
     val onShadows: (Boolean) -> Unit,
+    val onForceDark: (Boolean) -> Unit,
     val onAppFont: (String) -> Unit,
     val onLyricsFont: (String) -> Unit,
     val onScale: (Float) -> Unit,
@@ -203,6 +204,8 @@ fun SettingsSheet(
 
                 Group("Display")
                 Card {
+                    SwitchRow("Always dark theme", "Keep light covers dark, with a deeper accent picked from the cover's darker colours", settings.forceDark, tint, actions.onForceDark)
+                    Divider()
                     SwitchRow("Hide controls when idle", "Fade to title, artist and the seek bar; touch to bring them back", settings.autoHide, tint, actions.onAutoHide)
                     Divider()
                     SwitchRow("Shadows behind controls", "A faint halo that keeps text and icons readable on any picture", settings.shadows, tint, actions.onShadows)

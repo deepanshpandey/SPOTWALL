@@ -46,7 +46,7 @@ It also works in portrait:
 
 - **Blended artwork.** The cover (or Canvas video) dissolves at both sides into tones sampled from the cover's own edges, so the art, the background and the lyrics read as one surface.
 - **Accent from the album art.** Colours are picked with Android Palette and re-expressed in OKLCH, so text stays readable on any cover.
-- **Light and dark themes that follow the picture.** Bright covers switch the whole screen to dark ink on a light wash.
+- **Light and dark themes that follow the picture.** Bright covers switch the whole screen to dark ink on a light wash. Prefer it always dark? The **Always dark theme** setting keeps light covers dark and picks the accent from the cover's darker colours instead.
 - **Synced lyrics** from [LRCLIB](https://lrclib.net). The current line fills with a soft-edged karaoke sweep, and a glow follows the sweep word by word (the word being sung and the next one light up). Tap a line to seek, scroll to browse; auto-follow resumes after 3 seconds. Titles like `Song (feat. X) - Remastered` are retried without the suffix.
 - **Canvas looping video.** When a song has none, the cover art takes its place.
 - **Portrait keeps the cover clear.** The cover sits at the top and the lyrics start just below it, fading in.
