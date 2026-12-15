@@ -32,7 +32,7 @@ If you just want to try Canvas without signing in or hosting anything, there is 
 service from option 2 running here:
 
 ```
-https://spotify-canvas-api-three.vercel.app/api/canvas
+https://spotify-canvas-api-three.vercel.app/
 ```
 
 In the app, long-press, open **Settings**, expand **Use my own Canvas service**, and paste
