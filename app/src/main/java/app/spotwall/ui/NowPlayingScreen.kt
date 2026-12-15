@@ -13,6 +13,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,7 +27,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.animation.core.animateFloatAsState
@@ -106,6 +107,7 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit) {
     val canvasStatus by vm.canvasStatus.collectAsStateWithLifecycle()
     val settings by vm.settings.state.collectAsStateWithLifecycle()
     val volume by vm.volume.collectAsStateWithLifecycle()
+    val fontMessages by vm.fontMessages.collectAsStateWithLifecycle()
 
     val look = remember { LookState(DefaultLook) }
     val clock = remember { PositionClock(vm.playback) }
@@ -168,6 +170,11 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit) {
 
     val windowSize = LocalWindowInfo.current.containerSize
     val landscape = windowSize.width >= windowSize.height
+    val density = LocalDensity.current
+    // Portrait: the cover is a square across the width (but never more than ~42% of the height); the lyrics start
+    // right below it and fade in.
+    val portraitArtPx = minOf(windowSize.width.toFloat(), windowSize.height * 0.42f)
+    val topInsetPx = WindowInsets.safeDrawing.getTop(density)
 
     fun toggle(target: Panel) {
         panel = if (panel == target) Panel.None else target
@@ -228,7 +235,7 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit) {
                 }
             },
     ) {
-        MediaBackdrop(cover?.image, videoUrl, modes.isPlaying, look, landscape, fullMedia, settings.accentTint, Ink.light) { failedUrl = videoUrl }
+        MediaBackdrop(cover?.image, videoUrl, modes.isPlaying, look, landscape, fullMedia, settings.accentTint, Ink.light, portraitArtPx) { failedUrl = videoUrl }
 
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             if (track.trackId.isEmpty()) {
@@ -237,9 +244,9 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit) {
                 val player: @Composable () -> Unit = {
                     PlayerBlock(vm, track, modes, clock, panel, ::toggle, calmProgress)
                 }
-                val glow = if (settings.glow && !Ink.light) (if (settings.accentTint) look.accent else TextPrimary) else null
+                val glow = if (settings.glow) (if (settings.accentTint) look.accent else TextPrimary) else null
                 val seekFromLyrics: (Long) -> Unit = { ms -> if (android.os.SystemClock.uptimeMillis() - wokeAt > WAKE_GUARD_MS) vm.seek(ms) }
-                val right: @Composable () -> Unit = { RightPane(vm, panel, lyrics, queue, clock, settings.lyricsScale, glow, seekFromLyrics) }
+                val right: @Composable () -> Unit = { RightPane(vm, panel, lyrics, queue, clock, settings.lyricsScale, glow, seekFromLyrics, if (landscape) 40.dp else 72.dp) }
 
                 if (landscape) {
                     Row(
@@ -256,6 +263,9 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit) {
                     }
                 } else {
                     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp)) {
+                        // Leave the cover's area (minus the padding already applied above) free of lyrics.
+                        val artGap = if (fullMedia) 0.dp else with(density) { (portraitArtPx - topInsetPx).toDp() - 16.dp }.coerceAtLeast(0.dp)
+                        Spacer(Modifier.height(artGap))
                         Box(Modifier.weight(1f).fillMaxWidth().offset(x = -GLOW_ROOM)) { if (!fullMedia) right() }
                         Spacer(Modifier.height(12.dp))
                         player()
@@ -272,6 +282,8 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit) {
             statusColor = statusColor,
             volume = volume,
             hasSession = hasSession,
+            appFontMessage = fontMessages.app,
+            lyricsFontMessage = fontMessages.lyrics,
             accent = if (settings.accentTint) look.accent else TextPrimary,
             actions = SheetActions(
                 onCanvas = { vm.settings.setCanvasEnabled(it); failedUrl = null },
@@ -281,6 +293,8 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit) {
                 onAwake = vm.settings::setKeepAwake,
                 onAutoHide = vm.settings::setAutoHide,
                 onShadows = vm.settings::setShadows,
+                onAppFont = { vm.applyFont(false, it) },
+                onLyricsFont = { vm.applyFont(true, it) },
                 onScale = vm.settings::setLyricsScale,
                 onVolume = vm::setVolume,
                 onOpenSpotify = {
@@ -317,6 +331,7 @@ private fun MediaBackdrop(
     full: Boolean,
     tint: Boolean,
     light: Boolean,
+    portraitArtPx: Float,
     onVideoFailed: () -> Unit,
 ) {
     // 0 = square picture blended into the background, 1 = picture over the whole screen.
@@ -338,10 +353,10 @@ private fun MediaBackdrop(
     ) {
         Box(
             Modifier
-                .fillMaxHeight()
                 .then(
                     if (landscape) {
                         Modifier
+                            .fillMaxHeight()
                             .layout { measurable, c ->
                                 val h = c.maxHeight
                                 val w = (h + (c.maxWidth - h) * spreadState.value).toInt()
@@ -350,7 +365,13 @@ private fun MediaBackdrop(
                             }
                             .feather { spreadState.value }
                     } else {
-                        Modifier.fillMaxWidth()
+                        // Portrait: the cover is a fixed-height block at the top (grows to the whole screen when
+                        // the lyrics are hidden), so the lyrics below never sit on top of it.
+                        Modifier.layout { measurable, c ->
+                            val h = (portraitArtPx + (c.maxHeight - portraitArtPx) * spreadState.value).toInt()
+                            val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth, h))
+                            layout(c.maxWidth, h) { placeable.place(0, 0) }
+                        }
                     },
                 ),
         ) {
@@ -358,8 +379,7 @@ private fun MediaBackdrop(
                 if (img != null) {
                     Image(
                         img, null, Modifier.fillMaxSize(),
-                        // Portrait fits the square cover to the width at the top instead of zooming into it.
-                        contentScale = if (landscape || full) ContentScale.Crop else ContentScale.FillWidth,
+                        contentScale = ContentScale.Crop,
                         alignment = if (landscape) Alignment.Center else Alignment.TopCenter,
                     )
                 }
@@ -369,18 +389,20 @@ private fun MediaBackdrop(
                 Box(
                     Modifier.fillMaxSize().drawBehind {
                         val deep = look.bgDeep
-                        if (full) {
-                            drawRect(Brush.verticalGradient(0.55f to Color.Transparent, 1f to deep.copy(alpha = 0.88f)))
-                        } else {
+                        val t = spreadState.value
+                        // Cover only: its lower edge melts into the background, where the lyrics start.
+                        if (t < 1f) {
                             drawRect(
                                 Brush.verticalGradient(
-                                    0f to deep.copy(alpha = 0.05f),
-                                    // The square cover ends at the screen width; be fully opaque by then.
-                                    (size.width / size.height * 0.65f).coerceIn(0.1f, 0.65f) to deep.copy(alpha = 0.40f),
-                                    (size.width / size.height).coerceIn(0.2f, 1f) to deep,
-                                    1f to deep,
+                                    0f to Color.Transparent,
+                                    0.55f to deep.copy(alpha = 0.10f * (1f - t)),
+                                    1f to deep.copy(alpha = 1f - t),
                                 ),
                             )
+                        }
+                        // Cover over the whole screen: darken the bottom for the player.
+                        if (t > 0f) {
+                            drawRect(Brush.verticalGradient(0.55f to Color.Transparent, 1f to deep.copy(alpha = 0.88f * t)))
                         }
                     },
                 )
@@ -490,6 +512,7 @@ private fun RightPane(
     scale: Float,
     glow: Color?,
     onSeek: (Long) -> Unit,
+    fadeTop: androidx.compose.ui.unit.Dp,
 ) {
     val widthDp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     val fontSize = (if (widthDp >= 900.dp) 38.sp else 28.sp) * scale
@@ -504,7 +527,7 @@ private fun RightPane(
         when (p) {
             Panel.Queue -> QueuePanel(queue, vm::thumbnail, Modifier.fillMaxSize())
             Panel.Lyrics -> when (val l = lyrics) {
-                is LyricsUi.Ready -> LyricsPane(l.lyrics, clock, fontSize, glow, onSeek, Modifier.fillMaxSize())
+                is LyricsUi.Ready -> LyricsPane(l.lyrics, clock, fontSize, glow, onSeek, Modifier.fillMaxSize(), fadeTop)
                 LyricsUi.Loading -> Hint("Loading lyrics")
                 LyricsUi.None -> Hint("No lyrics for this song")
             }

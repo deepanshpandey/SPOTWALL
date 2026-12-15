@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -43,6 +42,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import app.spotwall.lyrics.LyricLine
@@ -67,6 +68,7 @@ fun LyricsPane(
     glow: Color?,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    fadeTop: Dp = 40.dp,
 ) {
     val listState = rememberLazyListState()
     val active by remember(lyrics) {
@@ -89,7 +91,7 @@ fun LyricsPane(
     }
 
     BoxWithConstraints(
-        modifier.pointerInput(Unit) {
+        modifier.fadeEdges(fadeTop, 56.dp).pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -203,6 +205,21 @@ private fun LyricRow(
     )
 }
 
+/** Fades the content out at the top and bottom edge so lines dissolve instead of being cut off. */
+private fun Modifier.fadeEdges(top: Dp, bottom: Dp): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val h = size.height
+        if (h <= 0f) return@drawWithContent
+        val t = (top.toPx() / h).coerceIn(0.001f, 0.45f)
+        val b = (bottom.toPx() / h).coerceIn(0.001f, 0.45f)
+        drawRect(
+            Brush.verticalGradient(0f to Color.Transparent, t to Color.Black, 1f - b to Color.Black, 1f to Color.Transparent),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
 private class LayoutHolder {
     var result: TextLayoutResult? = null
 }
@@ -211,14 +228,17 @@ private class LayoutHolder {
 @Composable
 private fun KaraokeText(text: String, progress: () -> Float, fontSize: TextUnit, glow: Color?, active: Boolean, modifier: Modifier) {
     val holder = remember { LayoutHolder() }
-    // The halo lives on the unclipped dim layer, so the karaoke sweep never cuts it into a box.
+    // The halo lives on the unclipped dim layer, so the karaoke sweep never cuts it into a box. Its radius follows
+    // the text size, so portrait (smaller type) glows as visibly as landscape.
+    val fontPx = with(LocalDensity.current) { fontSize.toPx() }
     val ink = Ink.light
-    val base = remember(fontSize, glow, ink) {
+    val family = Fonts.lyrics
+    val base = remember(fontSize, glow, ink, family) {
         lyricStyle(TextPrimary.copy(alpha = 0.62f), fontSize).let {
-            if (glow == null) it else it.copy(shadow = Shadow(glow.copy(alpha = 0.85f), Offset.Zero, blurRadius = 32f))
+            if (glow == null) it else it.copy(shadow = Shadow(glow.copy(alpha = 0.9f), Offset.Zero, blurRadius = fontPx * 0.55f))
         }
     }
-    val fill = remember(fontSize, ink) { lyricStyle(TextPrimary, fontSize) }
+    val fill = remember(fontSize, ink, family) { lyricStyle(TextPrimary, fontSize) }
     Box(modifier) {
         BasicText(text, style = base)
         BasicText(
@@ -270,6 +290,7 @@ private fun lyricStyle(color: Color, size: TextUnit) = TextStyle(
     fontWeight = FontWeight.Bold,
     lineHeight = size * 1.22f,
     letterSpacing = size * -0.03f,
+    fontFamily = Fonts.lyrics,
 )
 
 /**

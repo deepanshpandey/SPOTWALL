@@ -16,6 +16,9 @@ data class SettingsState(
     val keepAwake: Boolean = true,
     val autoHide: Boolean = true,
     val shadows: Boolean = true,
+    /** Google Fonts family names; empty keeps the system font. */
+    val appFont: String = "",
+    val lyricsFont: String = "",
     val lyricsScale: Float = 1f,
 ) {
     companion object {
@@ -42,6 +45,8 @@ class Settings(context: Context) {
             keepAwake = prefs.getBoolean(AWAKE, true),
             autoHide = prefs.getBoolean(AUTOHIDE, true),
             shadows = prefs.getBoolean(SHADOWS, true),
+            appFont = prefs.getString(APP_FONT, "").orEmpty(),
+            lyricsFont = prefs.getString(LYRICS_FONT, "").orEmpty(),
             lyricsScale = prefs.getFloat(SCALE, 1f).coerceIn(SettingsState.SCALE_MIN, SettingsState.SCALE_MAX),
         ),
     )
@@ -51,6 +56,8 @@ class Settings(context: Context) {
     fun setCanvasUrl(v: String) = update({ copy(canvasUrl = v.trim()) }) { putString(CANVAS_URL, v.trim()) }
     fun setGlow(v: Boolean) = update({ copy(glow = v) }) { putBoolean(GLOW, v) }
     fun setAccentTint(v: Boolean) = update({ copy(accentTint = v) }) { putBoolean(ACCENT, v) }
+    fun setAppFont(v: String) = update({ copy(appFont = v) }) { putString(APP_FONT, v) }
+    fun setLyricsFont(v: String) = update({ copy(lyricsFont = v) }) { putString(LYRICS_FONT, v) }
     fun setShadows(v: Boolean) = update({ copy(shadows = v) }) { putBoolean(SHADOWS, v) }
     fun setAutoHide(v: Boolean) = update({ copy(autoHide = v) }) { putBoolean(AUTOHIDE, v) }
     fun setKeepAwake(v: Boolean) = update({ copy(keepAwake = v) }) { putBoolean(AWAKE, v) }
@@ -75,6 +82,8 @@ class Settings(context: Context) {
         const val AWAKE = "awake"
         const val AUTOHIDE = "autohide"
         const val SHADOWS = "shadows"
+        const val APP_FONT = "app_font"
+        const val LYRICS_FONT = "lyrics_font"
         const val SCALE = "lyrics_scale"
     }
 }

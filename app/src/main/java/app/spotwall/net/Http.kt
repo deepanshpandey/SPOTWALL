@@ -89,13 +89,13 @@ object Http {
         }
     }
 
-    suspend fun getBytes(url: String): ByteArray? = withContext(Dispatchers.IO) {
+    suspend fun getBytes(url: String, maxBytes: Int = MAX_IMAGE_BYTES): ByteArray? = withContext(Dispatchers.IO) {
         if (!url.startsWith("https://")) return@withContext null
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = CONNECT_TIMEOUT_MS
             conn.readTimeout = READ_TIMEOUT_MS
-            if (conn.responseCode != 200) null else conn.inputStream.use { readLimited(it, MAX_IMAGE_BYTES) }
+            if (conn.responseCode != 200) null else conn.inputStream.use { readLimited(it, maxBytes) }
         } catch (_: java.io.IOException) {
             null
         } finally {

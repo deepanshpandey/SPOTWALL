@@ -10,6 +10,9 @@ import app.spotwall.auth.Vault
 import app.spotwall.canvas.CanvasResult
 import app.spotwall.canvas.CanvasSource
 import app.spotwall.canvas.RemoteCanvasSource
+import app.spotwall.fonts.FontStore
+import app.spotwall.fonts.GoogleFonts
+import app.spotwall.ui.Fonts
 import app.spotwall.canvas.SessionCanvasSource
 import app.spotwall.canvas.WebToken
 import app.spotwall.lyrics.Lyrics
@@ -53,6 +56,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val coverRepo = CoverRepository()
 
     val settings = Settings(app)
+
+    private val fontStore = FontStore(app)
+
+    /** One line of feedback per font field in the settings sheet. */
+    data class FontMessages(val app: String = "", val lyrics: String = "")
+    private val _fontMessages = MutableStateFlow(FontMessages())
+    val fontMessages: StateFlow<FontMessages> = _fontMessages.asStateFlow()
 
     /** The service URL typed in settings wins over CANVAS_API_URL from local.properties. Both must be https. */
     private val canvasEndpoint: Flow<String?> = settings.state
@@ -103,6 +113,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val active = MutableStateFlow(false)
 
     init {
+        // Re-apply the fonts chosen last time (from the on-disk cache, or downloaded again if it was cleared).
+        settings.state.value.let { st ->
+            if (st.appFont.isNotEmpty()) viewModelScope.launch { Fonts.app = fontStore.load(st.appFont) }
+            if (st.lyricsFont.isNotEmpty()) viewModelScope.launch { Fonts.lyrics = fontStore.load(st.lyricsFont) }
+        }
         // Poll Spotify only while the screen is visible and the user is logged in.
         viewModelScope.launch {
             combine(loggedIn, active) { l, a -> l && a }.distinctUntilChanged().collect { run ->
@@ -176,6 +191,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         vault.put(KEY_SP_DC, null)
         _hasSession.value = false
         sessionVersion.value++
+    }
+
+    /**
+     * Applies a Google Fonts link or family name to the app text (or the lyrics). Blank input goes back to the
+     * system font. The sheet shows the outcome through [fontMessages].
+     */
+    fun applyFont(forLyrics: Boolean, input: String) {
+        fun message(text: String) {
+            _fontMessages.value = if (forLyrics) _fontMessages.value.copy(lyrics = text) else _fontMessages.value.copy(app = text)
+        }
+        fun store(family: String) = if (forLyrics) settings.setLyricsFont(family) else settings.setAppFont(family)
+        fun use(font: androidx.compose.ui.text.font.FontFamily?) { if (forLyrics) Fonts.lyrics = font else Fonts.app = font }
+
+        if (input.isBlank()) {
+            store(""); use(null); message("")
+            return
+        }
+        val family = GoogleFonts.parseFamily(input)
+        if (family == null) {
+            message("That doesn't look like a Google Fonts link or font name.")
+            return
+        }
+        message("Downloading $family...")
+        viewModelScope.launch {
+            val font = fontStore.load(family)
+            if (font == null) {
+                message("Couldn't load \"$family\". Check the name and your connection.")
+            } else {
+                store(family); use(font); message("Using $family")
+            }
+        }
     }
 
     fun setActive(value: Boolean) {

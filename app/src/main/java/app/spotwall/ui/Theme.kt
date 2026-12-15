@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.graphics.lerp
 
 /**
@@ -69,6 +70,12 @@ val SoftShadowSupported: Boolean get() = android.os.Build.VERSION.SDK_INT >= 31
 /** Blurs this layer without clipping the spread at its bounds, so it can be used as a soft shadow. */
 fun Modifier.softBlur(radius: androidx.compose.ui.unit.Dp): Modifier =
     if (SoftShadowSupported) blur(radius, BlurredEdgeTreatment.Unbounded) else this
+
+/** Fonts chosen in settings (null = system font). Read in composition, so changing one restyles the UI live. */
+object Fonts {
+    var app: FontFamily? by mutableStateOf(null)
+    var lyrics: FontFamily? by mutableStateOf(null)
+}
 
 val TextPrimary: Color get() = Ink.primary
 val TextMuted: Color get() = Ink.muted

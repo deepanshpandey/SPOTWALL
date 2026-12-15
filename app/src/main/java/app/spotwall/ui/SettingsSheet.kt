@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -86,6 +85,8 @@ class SheetActions(
     val onAwake: (Boolean) -> Unit,
     val onAutoHide: (Boolean) -> Unit,
     val onShadows: (Boolean) -> Unit,
+    val onAppFont: (String) -> Unit,
+    val onLyricsFont: (String) -> Unit,
     val onScale: (Float) -> Unit,
     val onVolume: (Int) -> Unit,
     val onOpenSpotify: () -> Unit,
@@ -109,6 +110,8 @@ fun SettingsSheet(
     statusColor: Color,
     volume: Int?,
     hasSession: Boolean,
+    appFontMessage: String,
+    lyricsFontMessage: String,
     accent: Color,
     actions: SheetActions,
 ) {
@@ -176,6 +179,15 @@ fun SettingsSheet(
                         ((settings.lyricsScale - SettingsState.SCALE_MIN) / (SettingsState.SCALE_MAX - SettingsState.SCALE_MIN)).coerceIn(0f, 1f),
                         tint,
                     ) { actions.onScale(SettingsState.SCALE_MIN + it * (SettingsState.SCALE_MAX - SettingsState.SCALE_MIN)) }
+                }
+
+                Group("Fonts")
+                Card {
+                    Hint("Open fonts.google.com, pick a font, then paste the page link (or just the font's name). It is downloaded once and kept on this device.")
+                    Divider()
+                    FontField("App font", settings.appFont, appFontMessage, tint, actions.onAppFont)
+                    Divider()
+                    FontField("Lyrics font", settings.lyricsFont, lyricsFontMessage, tint, actions.onLyricsFont)
                 }
 
                 Group("Playback")
@@ -461,7 +473,7 @@ private fun InputField(
         value = value,
         onValueChange = onChange,
         singleLine = true,
-        textStyle = TextStyle(Text0, 14.sp),
+        textStyle = TextStyle(Text0, 14.sp, fontFamily = Fonts.app),
         cursorBrush = SolidColor(Text0),
         keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Done),
         modifier = Modifier
@@ -475,4 +487,37 @@ private fun InputField(
             inner()
         },
     )
+}
+
+/** One Google Fonts field: paste a link or name, Apply downloads it, Reset returns to the system font. */
+@Composable
+private fun FontField(title: String, current: String, message: String, accent: Color, onApply: (String) -> Unit) {
+    var text by remember(current) { mutableStateOf(current) }
+    val failed = message.startsWith("Couldn't") || message.startsWith("That doesn't")
+    Column(Modifier.fillMaxWidth().padding(vertical = 13.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicText(title, Modifier.weight(1f), style = TextStyle(Text0, 15.sp, FontWeight.Medium))
+            BasicText(
+                current.ifEmpty { "System" },
+                Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).padding(horizontal = 10.dp, vertical = 3.dp),
+                style = TextStyle(Text1, 12.sp, FontWeight.Medium),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        InputField(text, "Google Fonts link or name, e.g. Poppins", KeyboardType.Uri, isError = failed) { text = it }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button("Apply", primary = true, accent = accent, onClick = { onApply(text) })
+            if (current.isNotEmpty() || text.isNotBlank()) {
+                Button("Reset", primary = false, onClick = { text = ""; onApply("") })
+            }
+        }
+        if (message.isNotEmpty()) {
+            BasicText(
+                message,
+                Modifier.padding(top = 8.dp),
+                style = TextStyle(if (failed) Danger else Text1, 12.sp, lineHeight = 17.sp),
+            )
+        }
+    }
 }
