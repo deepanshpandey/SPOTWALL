@@ -12,24 +12,32 @@ It is a native Android take on the look of [Velours](https://github.com/Beerus57
 
 ## Screenshots
 
-Landscape is the main layout, built for a phone or tablet standing on a desk.
+Landscape is the main layout, built for a phone or tablet standing on a desk. These were captured on a tablet.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/01-lyrics.jpg" alt="Synced lyrics with the cover blended into the background"></td>
+    <td width="50%"><img src="docs/screenshots/01-lyrics.jpg" alt="Synced lyrics with the Canvas video blended into the background"></td>
     <td width="50%"><img src="docs/screenshots/02-idle.jpg" alt="Idle mode: only title, artist and the seek bar remain"></td>
   </tr>
   <tr>
-    <td><sub><b>Synced lyrics.</b> The cover dissolves into tones taken from its own edges; the current line glows and fills as it is sung.</sub></td>
-    <td><sub><b>Idle mode.</b> A few seconds without a touch and the controls fade out; the title, artist and seek bar glide down to the bottom.</sub></td>
+    <td><sub><b>Synced lyrics.</b> The picture dissolves into the background; each word lights as it is sung and settles to a softer glow once sung. Volume sits at the top left.</sub></td>
+    <td><sub><b>Idle mode.</b> A few seconds without a touch and the controls (volume included) fade out; the title, artist and seek bar glide down to the bottom.</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/03-full-screen.jpg" alt="Full-screen picture with the player at the bottom left"></td>
-    <td width="50%"><img src="docs/screenshots/04-settings.jpg" alt="Quick settings panel"></td>
+    <td width="50%"><img src="docs/screenshots/06-uncropped.jpg" alt="Uncropped album art shown as a clean card beside the lyrics"></td>
   </tr>
   <tr>
     <td><sub><b>Full screen.</b> With no lyrics (or with the lyrics panel hidden) the picture spreads over the whole screen.</sub></td>
-    <td><sub><b>Quick settings.</b> Long-press anywhere. Canvas, lyrics glow, accent tint, text size, volume and more.</sub></td>
+    <td><sub><b>Uncropped album art.</b> The whole cover as a clean card, like a regular music player.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/04-quick-settings.jpg" alt="Quick settings panel"></td>
+    <td width="50%"><img src="docs/screenshots/05-settings-page.jpg" alt="The full Settings page"></td>
+  </tr>
+  <tr>
+    <td><sub><b>Quick settings.</b> Long-press anywhere for what you change on the fly: Canvas, uncropped art, glow, accent tint, text size and volume.</sub></td>
+    <td><sub><b>Settings page.</b> <b>All settings</b> opens everything else: Canvas source, advanced Canvas and lyrics sources, fonts, display options and guides.</sub></td>
   </tr>
 </table>
 
@@ -37,8 +45,8 @@ It also works in portrait:
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/05-portrait.jpg" alt="Portrait layout with lyrics over the cover"></td>
-    <td width="50%"><img src="docs/screenshots/06-portrait-settings.jpg" alt="Settings as a bottom sheet in portrait"></td>
+    <td width="50%"><img src="docs/screenshots/07-portrait.jpg" alt="Portrait layout with lyrics below the picture"></td>
+    <td width="50%"><img src="docs/screenshots/08-portrait-settings.jpg" alt="Quick settings as a bottom sheet in portrait"></td>
   </tr>
 </table>
 
