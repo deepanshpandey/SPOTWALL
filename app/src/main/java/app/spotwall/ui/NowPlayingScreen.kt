@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +40,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -49,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -136,8 +139,8 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
     // No lyrics for this song, or the lyrics panel is hidden: the picture takes the whole screen and the player
     // stays at the bottom left, as in Velours. (While lyrics are still loading the normal layout stays put.)
     val noLyrics = panel == Panel.Lyrics && lyrics is LyricsUi.None
-    val fullMedia = immersive || panel == Panel.None || noLyrics
-    val videoUrl = canvasUrl?.takeIf { it != failedUrl }
+    // "Uncropped album art" shows the whole cover as a card, so the (always cropped) Canvas video is not used then.
+    val videoUrl = canvasUrl?.takeIf { it != failedUrl && !settings.artUncropped }
     LaunchedEffect(panel) { vm.setQueueWanted(panel == Panel.Queue) }
 
     // Idle: after a few seconds of no touch (while playing) the controls fade away and the title, artist and
@@ -175,9 +178,16 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
 
     val windowSize = LocalWindowInfo.current.containerSize
     val landscape = windowSize.width >= windowSize.height
+    val uncropped = settings.artUncropped
+    // Full-screen Canvas only makes sense for an actual video; a 640px cover stretched over a landscape screen is
+    // just a blur.
+    val canvasFull = landscape && !uncropped && settings.canvasFullscreen && videoUrl != null
+    // hideContent: the right pane (lyrics/queue) is hidden. Full-screen Canvas keeps the lyrics visible.
+    val hideContent = immersive || panel == Panel.None || noLyrics
+    // The picture fills the whole screen (never in uncropped mode, where the cover is a card instead).
+    val backdropFull = !uncropped && (hideContent || canvasFull)
     val density = LocalDensity.current
-    // Portrait: the cover is a square across the width (but never more than ~42% of the height); the lyrics start
-    // right below it and fade in.
+    // Portrait: the cover area height, capped so there is room for the lyrics.
     val portraitArtPx = minOf(windowSize.width.toFloat(), windowSize.height * 0.42f)
     val topInsetPx = WindowInsets.safeDrawing.getTop(density)
 
@@ -240,7 +250,13 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
                 }
             },
     ) {
-        MediaBackdrop(cover?.image, videoUrl, modes.isPlaying, look, landscape, fullMedia, settings.accentTint, Ink.light, portraitArtPx) { failedUrl = videoUrl }
+        MediaBackdrop(
+            art = cover?.image, videoUrl = videoUrl, playing = modes.isPlaying, look = look, landscape = landscape,
+            full = backdropFull, tint = settings.accentTint, light = Ink.light, portraitArtPx = portraitArtPx,
+            showPicture = !uncropped,
+            yBias = if (canvasFull) settings.canvasYOffset else 0f,
+            veil = canvasFull && settings.canvasLyricsShadow,
+        ) { failedUrl = videoUrl }
 
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             if (track.trackId.isEmpty()) {
@@ -252,7 +268,7 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
                 val glow = if (settings.glow) (if (settings.accentTint) look.accent else TextPrimary) else null
                 val seekFromLyrics: (Long) -> Unit = { ms -> if (android.os.SystemClock.uptimeMillis() - wokeAt > WAKE_GUARD_MS) vm.seek(ms) }
                 val right: @Composable () -> Unit = { RightPane(vm, panel, lyrics, queue, clock, settings.lyricsScale, glow, seekFromLyrics, if (landscape) 40.dp else 72.dp) }
-
+                val art = cover?.image
                 if (landscape) {
                     Row(
                         Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 28.dp),
@@ -260,22 +276,51 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
                     ) {
                         // On tablets the left half is very wide; keep the player a compact block (about a third of a 1280dp
                         // screen), as in Velours, instead of stretching title, seek bar and controls across it.
-                        Box(Modifier.weight(0.42f).fillMaxHeight(), contentAlignment = Alignment.BottomStart) {
+                        Column(Modifier.weight(0.42f).fillMaxHeight(), verticalArrangement = Arrangement.Bottom) {
+                            if (uncropped && !hideContent) {
+                                // The whole cover as a card in whatever height the player leaves free.
+                                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                                    CoverCard(art, minOf(maxWidth, maxHeight, PLAYER_MAX_WIDTH), Modifier.align(Alignment.BottomStart))
+                                }
+                                Spacer(Modifier.height(16.dp))
+                            }
                             Box(Modifier.widthIn(max = PLAYER_MAX_WIDTH)) { player() }
                         }
                         // With no right pane the player keeps its compact width at the bottom left.
-                        if (!fullMedia) {
+                        if (!hideContent) {
                             Box(Modifier.weight(0.58f).fillMaxHeight().offset(x = -GLOW_ROOM)) { right() }
+                        } else if (uncropped) {
+                            // Lyrics hidden: the cover takes the right side, large and centred.
+                            BoxWithConstraints(Modifier.weight(0.58f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                                CoverCard(art, minOf(maxWidth, maxHeight))
+                            }
                         } else {
                             Spacer(Modifier.weight(0.58f))
                         }
                     }
                 } else {
                     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp)) {
-                        // Leave the cover's area (minus the padding already applied above) free of lyrics.
-                        val artGap = if (fullMedia) 0.dp else with(density) { (portraitArtPx - topInsetPx).toDp() - 16.dp }.coerceAtLeast(0.dp)
-                        Spacer(Modifier.height(artGap))
-                        Box(Modifier.weight(1f).fillMaxWidth().offset(x = -GLOW_ROOM)) { if (!fullMedia) right() }
+                        if (uncropped) {
+                            val widthDp = with(density) { windowSize.width.toDp() } - 48.dp
+                            val heightDp = with(density) { windowSize.height.toDp() }
+                            if (hideContent) {
+                                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    CoverCard(art, minOf(maxWidth, maxHeight))
+                                }
+                            } else {
+                                // The whole cover first, then the lyrics below it.
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    CoverCard(art, minOf(widthDp, heightDp * 0.38f))
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                Box(Modifier.weight(1f).fillMaxWidth().offset(x = -GLOW_ROOM)) { right() }
+                            }
+                        } else {
+                            // Leave the cover's area (minus the padding already applied above) free of lyrics.
+                            val artGap = if (hideContent) 0.dp else with(density) { (portraitArtPx - topInsetPx).toDp() - 16.dp }.coerceAtLeast(0.dp)
+                            Spacer(Modifier.height(artGap))
+                            Box(Modifier.weight(1f).fillMaxWidth().offset(x = -GLOW_ROOM)) { if (!hideContent) right() }
+                        }
                         Spacer(Modifier.height(12.dp))
                         player()
                     }
@@ -283,20 +328,18 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
             }
         }
 
-        SettingsSheet(
-            visible = sheetOpen,
-            landscape = landscape,
-            settings = settings,
-            canvasStatus = statusText,
-            statusColor = statusColor,
-            volume = volume,
-            hasSession = hasSession,
-            appFontMessage = fontMessages.app,
-            lyricsFontMessage = fontMessages.lyrics,
-            accent = if (settings.accentTint) look.accent else TextPrimary,
-            actions = SheetActions(
+        // SheetActions is remembered so the same instance is reused across recompositions.
+        // Lambdas that mutate local state (failedUrl, sheetOpen) safely capture the MutableState
+        // box by reference — Kotlin var closures always write to the current backing state.
+        val sheetActions = remember(vm, context) {
+            SheetActions(
                 onCanvas = { vm.settings.setCanvasEnabled(it); failedUrl = null },
                 onCanvasUrl = { vm.settings.setCanvasUrl(it); failedUrl = null },
+                onCanvasSource = { vm.settings.setCanvasUseService(it); failedUrl = null },
+                onCanvasFullscreen = vm.settings::setCanvasFullscreen,
+                onCanvasYOffset = vm.settings::setCanvasYOffset,
+                onCanvasLyricsShadow = vm.settings::setCanvasLyricsShadow,
+                onArtUncropped = vm.settings::setArtUncropped,
                 onGlow = vm.settings::setGlow,
                 onAccent = vm.settings::setAccentTint,
                 onAwake = vm.settings::setKeepAwake,
@@ -320,7 +363,20 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
                 onShowIntro = { sheetOpen = false; onShowIntro() },
                 onLogout = { sheetOpen = false; onLogout() },
                 onClose = { sheetOpen = false },
-            ),
+            )
+        }
+        SettingsSheet(
+            visible = sheetOpen,
+            landscape = landscape,
+            settings = settings,
+            canvasStatus = statusText,
+            statusColor = statusColor,
+            volume = volume,
+            hasSession = hasSession,
+            appFontMessage = fontMessages.app,
+            lyricsFontMessage = fontMessages.lyrics,
+            accent = if (settings.accentTint) look.accent else TextPrimary,
+            actions = sheetActions,
         )
 
     }
@@ -343,6 +399,12 @@ private fun MediaBackdrop(
     tint: Boolean,
     light: Boolean,
     portraitArtPx: Float,
+    /** False in "uncropped" mode: no picture at all, just the ambient colours (the cover is shown as a card). */
+    showPicture: Boolean,
+    /** Which part of a cropped picture stays in view: -1 = top, 0 = centre, +1 = bottom. */
+    yBias: Float,
+    /** Darken the lyrics side while the Canvas fills the screen, so the lyrics stay readable over the video. */
+    veil: Boolean,
     onVideoFailed: () -> Unit,
 ) {
     // 0 = square picture blended into the background, 1 = picture over the whole screen.
@@ -357,12 +419,14 @@ private fun MediaBackdrop(
                         1f to lerp(look.right, look.bgDeep, 0.5f),
                     ),
                 )
+            } else if (!showPicture) {
+                drawRect(Brush.verticalGradient(0f to look.left, 0.55f to look.right, 1f to look.bgDeep))
             } else {
                 drawRect(look.bgDeep)
             }
         },
     ) {
-        Box(
+        if (showPicture) Box(
             Modifier
                 // The video is scaled to fill-and-crop its box; without this it spills past the cover area.
                 .clipToBounds()
@@ -396,11 +460,11 @@ private fun MediaBackdrop(
                     Image(
                         img, null, Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
-                        alignment = if (landscape) Alignment.Center else Alignment.TopCenter,
+                        alignment = if (landscape) BiasAlignment(0f, yBias) else Alignment.TopCenter,
                     )
                 }
             }
-            if (videoUrl != null) CanvasVideo(videoUrl, playing, onVideoFailed, Modifier.fillMaxSize())
+            if (videoUrl != null) CanvasVideo(videoUrl, playing, onVideoFailed, Modifier.fillMaxSize(), yBias = yBias)
             if (!landscape) {
                 Box(
                     Modifier.fillMaxSize().drawBehind {
@@ -429,8 +493,22 @@ private fun MediaBackdrop(
             Box(
                 Modifier.fillMaxSize().drawBehind {
                     val deep = look.bgDeep
-                    val t = spreadState.value
+                    val t = if (showPicture) spreadState.value else 0f
                     val blendAmount = 1f - t
+                    if (!showPicture) {
+                        // No picture to shade: just the soft accent bloom behind the lyrics.
+                        if (tint) {
+                            drawRect(
+                                Brush.radialGradient(
+                                    0f to look.accent.copy(alpha = if (light) 0.10f else 0.16f),
+                                    1f to Color.Transparent,
+                                    center = Offset(size.width * 0.78f, size.height * 0.45f),
+                                    radius = size.maxDimension * 0.5f,
+                                ),
+                            )
+                        }
+                        return@drawBehind
+                    }
                     // Veil over the lyrics side: keeps text legible where the art is still fading out.
                     if (blendAmount > 0f) {
                         drawRect(
@@ -451,6 +529,18 @@ private fun MediaBackdrop(
                             )
                         }
                     }
+                    // Full-screen Canvas: one smooth veil across the whole width (no hard edge anywhere), strongest
+                    // over the lyrics, so they stay readable on top of the moving video.
+                    if (veil && t > 0f) {
+                        drawRect(
+                            Brush.horizontalGradient(
+                                0.30f to Color.Transparent,
+                                0.46f to deep.copy(alpha = 0.50f * t),
+                                0.70f to deep.copy(alpha = 0.66f * t),
+                                1f to deep.copy(alpha = 0.58f * t),
+                            ),
+                        )
+                    }
                     // Behind the title and controls: a low shade, plus a soft pool in the bottom-left corner
                     // once the picture fills the screen (the player sits on top of it).
                     drawRect(Brush.verticalGradient(0.45f to Color.Transparent, 1f to deep.copy(alpha = if (light) 0.80f else 0.72f)))
@@ -466,6 +556,26 @@ private fun MediaBackdrop(
                     }
                 },
             )
+        }
+    }
+}
+
+/**
+ * The whole album cover, uncropped, as a rounded card with a soft shadow, the way regular music players show it. It
+ * fits inside a square of [size] whatever the image's shape, and crossfades when the track changes.
+ */
+@Composable
+private fun CoverCard(art: ImageBitmap?, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(size * 0.05f)
+    Box(
+        modifier
+            .size(size)
+            .shadow(28.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.06f)),
+    ) {
+        Crossfade(art, animationSpec = tween(500), label = "coverCard") { img ->
+            if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
     }
 }

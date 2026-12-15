@@ -40,6 +40,13 @@ private class CanvasPlayer(
     var wantPlay = true
     var hostVisible = true
 
+    /** Which part of the video's overscan stays visible: -1 = top edge, 0 = centre, +1 = bottom edge. */
+    var yBias = 0f
+        set(value) {
+            field = value
+            applyCrop()
+        }
+
     fun bind(textureView: TextureView) {
         view = textureView
         textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -124,6 +131,10 @@ private class CanvasPlayer(
         val scale = max(vw / videoW, vh / videoH)
         val m = Matrix()
         m.setScale(videoW * scale / vw, videoH * scale / vh, vw / 2f, vh / 2f)
+        // The video is taller than the view when it is cropped; slide the picture inside that spare height so the
+        // view stays full (no empty strip) and the chosen part of the frame shows.
+        val spare = (videoH * scale - vh).coerceAtLeast(0f) / 2f
+        m.postTranslate(0f, -yBias.coerceIn(-1f, 1f) * spare)
         v.setTransform(m)
     }
 
@@ -146,13 +157,14 @@ private class CanvasPlayer(
  * paused or the app is in the background, and reports failures so the caller can fall back to cover art.
  */
 @Composable
-fun CanvasVideo(url: String, playing: Boolean, onFailed: () -> Unit, modifier: Modifier = Modifier) {
+fun CanvasVideo(url: String, playing: Boolean, onFailed: () -> Unit, modifier: Modifier = Modifier, yBias: Float = 0f) {
     key(url) {
         var ready by remember { mutableStateOf(false) }
         val alpha by animateFloatAsState(if (ready) 1f else 0f, tween(600), label = "canvasFade")
         val canvasPlayer = remember { CanvasPlayer(url, onFirstFrame = { ready = true }, onFailed = onFailed) }
 
         DisposableEffect(Unit) { onDispose { canvasPlayer.release() } }
+        LaunchedEffect(yBias) { canvasPlayer.yBias = yBias }
         LaunchedEffect(playing) {
             canvasPlayer.wantPlay = playing
             canvasPlayer.applyPlayState()

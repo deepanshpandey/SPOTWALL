@@ -50,6 +50,8 @@ It also works in portrait:
 - **Synced lyrics** from [LRCLIB](https://lrclib.net). The current line fills with a soft-edged karaoke sweep, and a glow follows the sweep word by word (the word being sung and the next one light up). Tap a line to seek, scroll to browse; auto-follow resumes after 3 seconds. Titles like `Song (feat. X) - Remastered` are retried without the suffix.
 - **Canvas looping video.** When a song has none, the cover art takes its place.
 - **Portrait keeps the cover clear.** The cover sits at the top and the lyrics start just below it, fading in.
+- **Uncropped album art.** An optional setting that shows the whole cover as a clean rounded card (no crop, no fade), like a regular music player, in portrait and landscape. The Canvas video is not used while it is on.
+- **Canvas source choice.** Pick the Spotify session or your own service URL in Settings; switching never deletes the other one. In landscape, *Full-screen canvas* spreads the video behind the lyrics, with an optional lyrics veil and a vertical position control.
 - **Your own fonts.** Paste a Google Fonts link (or just a name) in Settings for the app text and, separately, the lyrics. Fonts are downloaded once and kept on the device.
 - **First-run intro.** A short walkthrough (what it does, the gestures, optional Canvas, connecting Spotify) with links to the source, the Canvas guide and the credits. Replay it any time from Settings → About.
 - **Tablet-friendly.** On wide screens the title, seek bar and controls stay a compact block instead of stretching across half the display.

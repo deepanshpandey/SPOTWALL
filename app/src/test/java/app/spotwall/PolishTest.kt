@@ -50,3 +50,23 @@ class VolumeParseTest {
         assertNull(SpotifyApi.parseState(body("""{"name":"d","volume_percent":null}"""), 0)?.volumePercent)
     }
 }
+
+class CanvasChoiceTest {
+    private val url = "https://canvas.example.com"
+
+    @Test
+    fun sessionTabUsesTheSessionEvenWhenAUrlIsSaved() {
+        assertEquals(app.spotwall.canvas.CanvasChoice.Session, app.spotwall.canvas.chooseCanvas(useService = false, hasSession = true, serviceUrl = url))
+    }
+
+    @Test
+    fun serviceTabUsesTheUrlEvenWhenASessionIsSaved() {
+        assertEquals(app.spotwall.canvas.CanvasChoice.Service(url), app.spotwall.canvas.chooseCanvas(useService = true, hasSession = true, serviceUrl = url))
+    }
+
+    @Test
+    fun theUnpickedSourceIsNeverFallenBackTo() {
+        assertEquals(app.spotwall.canvas.CanvasChoice.None, app.spotwall.canvas.chooseCanvas(useService = false, hasSession = false, serviceUrl = url))
+        assertEquals(app.spotwall.canvas.CanvasChoice.None, app.spotwall.canvas.chooseCanvas(useService = true, hasSession = true, serviceUrl = null))
+    }
+}

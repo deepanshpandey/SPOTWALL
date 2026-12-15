@@ -72,3 +72,20 @@ class RemoteCanvasSource(baseUrl: String) : CanvasSource {
         }
     }
 }
+
+/** Which Canvas backend to use, given what is configured and which one the user picked. */
+sealed interface CanvasChoice {
+    data object None : CanvasChoice
+    data object Session : CanvasChoice
+    data class Service(val baseUrl: String) : CanvasChoice
+}
+
+/**
+ * Only the picked source is used, but nothing is deleted when the pick changes: both a saved session and a saved
+ * URL stay on the device, so switching back is one tap.
+ */
+fun chooseCanvas(useService: Boolean, hasSession: Boolean, serviceUrl: String?): CanvasChoice = when {
+    useService -> serviceUrl?.let { CanvasChoice.Service(it) } ?: CanvasChoice.None
+    hasSession -> CanvasChoice.Session
+    else -> CanvasChoice.None
+}

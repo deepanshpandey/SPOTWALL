@@ -7,9 +7,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.spotwall.auth.AuthRepository
 import app.spotwall.auth.Vault
+import app.spotwall.canvas.CanvasChoice
 import app.spotwall.canvas.CanvasResult
 import app.spotwall.canvas.CanvasSource
 import app.spotwall.canvas.RemoteCanvasSource
+import app.spotwall.canvas.chooseCanvas
 import app.spotwall.fonts.FontStore
 import app.spotwall.fonts.GoogleFonts
 import app.spotwall.ui.Fonts
@@ -136,18 +138,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            // Rebuilt whenever the toggle, the session, or the service URL changes; a new track restarts the lookup.
-            // Order of preference: the signed-in session (no hosting needed), then a service URL you host.
+            // Rebuilt whenever the toggle, the picked source, the session, or the service URL changes; a new track
+            // restarts the lookup. The settings sheet's "Canvas source" tabs decide between session and service.
             combine(
                 canvasEndpoint,
-                settings.state.map { it.canvasEnabled }.distinctUntilChanged(),
+                settings.state.map { it.canvasEnabled to it.canvasUseService }.distinctUntilChanged(),
                 sessionVersion,
-            ) { url, on, _ ->
-                val source: CanvasSource? = when {
-                    !on -> null
-                    vault.get(KEY_SP_DC) != null -> SessionCanvasSource { vault.get(KEY_SP_DC) }
-                    url != null -> RemoteCanvasSource(url)
-                    else -> null
+            ) { url, (on, useService), _ ->
+                val source: CanvasSource? = if (!on) null else when (val c = chooseCanvas(useService, vault.get(KEY_SP_DC) != null, url)) {
+                    CanvasChoice.Session -> SessionCanvasSource { vault.get(KEY_SP_DC) }
+                    is CanvasChoice.Service -> RemoteCanvasSource(c.baseUrl)
+                    CanvasChoice.None -> null
                 }
                 source to on
             }

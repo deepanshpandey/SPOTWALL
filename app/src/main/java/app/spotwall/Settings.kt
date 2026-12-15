@@ -11,6 +11,19 @@ data class SettingsState(
     val canvasEnabled: Boolean = true,
     /** HTTPS base URL of a Canvas service you host. Empty falls back to CANVAS_API_URL from local.properties. */
     val canvasUrl: String = "",
+    /**
+     * Which Canvas source is active: your own service (true) or the Spotify session (false). Both can stay saved;
+     * this only chooses between them. Existing installs that already had a service URL start on the service.
+     */
+    val canvasUseService: Boolean = false,
+    /** In landscape, let the Canvas video fill the full screen even when lyrics are visible. */
+    val canvasFullscreen: Boolean = false,
+    /** Vertical crop offset for the landscape canvas/cover, -1 (top) to +1 (bottom), default 0 (center). */
+    val canvasYOffset: Float = 0f,
+    /** Draw a legibility veil over the lyrics pane when full-screen canvas is on in landscape. */
+    val canvasLyricsShadow: Boolean = true,
+    /** Show the whole album cover as a clean card (no crop, no fade, no video), like a regular music player. */
+    val artUncropped: Boolean = false,
     val glow: Boolean = true,
     val accentTint: Boolean = true,
     val keepAwake: Boolean = true,
@@ -45,6 +58,12 @@ class Settings(context: Context) {
         SettingsState(
             canvasEnabled = prefs.getBoolean(CANVAS, true),
             canvasUrl = prefs.getString(CANVAS_URL, "").orEmpty(),
+            canvasUseService = if (prefs.contains(CANVAS_USE_SERVICE)) prefs.getBoolean(CANVAS_USE_SERVICE, false)
+            else !prefs.getString(CANVAS_URL, "").isNullOrBlank(),
+            canvasFullscreen = prefs.getBoolean(CANVAS_FULLSCREEN, false),
+            canvasYOffset = prefs.getFloat(CANVAS_Y_OFFSET, 0f).coerceIn(-1f, 1f),
+            canvasLyricsShadow = prefs.getBoolean(CANVAS_LYRICS_SHADOW, true),
+            artUncropped = prefs.getBoolean(ART_UNCROPPED, false),
             glow = prefs.getBoolean(GLOW, true),
             accentTint = prefs.getBoolean(ACCENT, true),
             keepAwake = prefs.getBoolean(AWAKE, true),
@@ -61,6 +80,14 @@ class Settings(context: Context) {
 
     fun setCanvasEnabled(v: Boolean) = update({ copy(canvasEnabled = v) }) { putBoolean(CANVAS, v) }
     fun setCanvasUrl(v: String) = update({ copy(canvasUrl = v.trim()) }) { putString(CANVAS_URL, v.trim()) }
+    fun setCanvasUseService(v: Boolean) = update({ copy(canvasUseService = v) }) { putBoolean(CANVAS_USE_SERVICE, v) }
+    fun setCanvasFullscreen(v: Boolean) = update({ copy(canvasFullscreen = v) }) { putBoolean(CANVAS_FULLSCREEN, v) }
+    fun setCanvasYOffset(v: Float) {
+        val c = v.coerceIn(-1f, 1f)
+        update({ copy(canvasYOffset = c) }) { putFloat(CANVAS_Y_OFFSET, c) }
+    }
+    fun setCanvasLyricsShadow(v: Boolean) = update({ copy(canvasLyricsShadow = v) }) { putBoolean(CANVAS_LYRICS_SHADOW, v) }
+    fun setArtUncropped(v: Boolean) = update({ copy(artUncropped = v) }) { putBoolean(ART_UNCROPPED, v) }
     fun setGlow(v: Boolean) = update({ copy(glow = v) }) { putBoolean(GLOW, v) }
     fun setAccentTint(v: Boolean) = update({ copy(accentTint = v) }) { putBoolean(ACCENT, v) }
     fun setAppFont(v: String) = update({ copy(appFont = v) }) { putString(APP_FONT, v) }
@@ -86,6 +113,11 @@ class Settings(context: Context) {
     private companion object {
         const val CANVAS = "canvas"
         const val CANVAS_URL = "canvas_url"
+        const val CANVAS_USE_SERVICE = "canvas_use_service"
+        const val CANVAS_FULLSCREEN = "canvas_fullscreen"
+        const val CANVAS_Y_OFFSET = "canvas_y_offset"
+        const val CANVAS_LYRICS_SHADOW = "canvas_lyrics_shadow"
+        const val ART_UNCROPPED = "art_uncropped"
         const val GLOW = "glow"
         const val ACCENT = "accent"
         const val AWAKE = "awake"

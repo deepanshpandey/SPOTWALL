@@ -1,5 +1,6 @@
 package app.spotwall.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -77,10 +79,20 @@ private val CardFill = Color.White.copy(alpha = 0.055f)
 private val Line = Color.White.copy(alpha = 0.08f)
 private val Danger = Color(0xFFF87171)
 
-/** Everything the sheet needs, so the caller owns state and the sheet stays a pure view. */
+/**
+ * Everything the sheet needs, so the caller owns state and the sheet stays a pure view.
+ * @Stable tells Compose that equal instances have equal behaviour so the sheet can be skipped
+ * when params haven't changed, preventing spurious recompositions that would cancel in-flight gestures.
+ */
+@androidx.compose.runtime.Stable
 class SheetActions(
     val onCanvas: (Boolean) -> Unit,
     val onCanvasUrl: (String) -> Unit,
+    val onCanvasSource: (Boolean) -> Unit,
+    val onCanvasFullscreen: (Boolean) -> Unit,
+    val onCanvasYOffset: (Float) -> Unit,
+    val onCanvasLyricsShadow: (Boolean) -> Unit,
+    val onArtUncropped: (Boolean) -> Unit,
     val onGlow: (Boolean) -> Unit,
     val onAccent: (Boolean) -> Unit,
     val onAwake: (Boolean) -> Unit,
@@ -164,11 +176,44 @@ fun SettingsSheet(
                 Group("Canvas")
                 Card {
                     SwitchRow("Canvas video", "Looping artist video behind the player", settings.canvasEnabled, tint, actions.onCanvas)
+                    Divider()
                     StatusLine(canvasStatus, statusColor)
                     Divider()
-                    SessionBlock(hasSession, tint, actions)
-                    Divider()
-                    ServiceUrl(settings.canvasUrl, actions.onCanvasUrl)
+                    CanvasSourcePicker(
+                        useService = settings.canvasUseService,
+                        hasSession = hasSession,
+                        canvasUrl = settings.canvasUrl,
+                        accent = tint,
+                        actions = actions,
+                    )
+                }
+
+                // These two only change the landscape layout, and say so, but stay visible in portrait so they can be found.
+                run {
+                    Group("Advanced Canvas")
+                    Card {
+                        SwitchRow(
+                            "Full-screen canvas",
+                            "Landscape: spread the Canvas video over the whole screen, behind the lyrics",
+                            settings.canvasFullscreen, tint, actions.onCanvasFullscreen,
+                        )
+                        AnimatedVisibility(
+                            settings.canvasFullscreen,
+                            enter = expandVertically(tween(220)) + fadeIn(),
+                            exit = shrinkVertically(tween(180)) + fadeOut(),
+                        ) {
+                            Column {
+                                Divider()
+                                SwitchRow(
+                                    "Lyrics veil",
+                                    "A soft dark gradient behind the lyrics so they stay readable over the video",
+                                    settings.canvasLyricsShadow, tint, actions.onCanvasLyricsShadow,
+                                )
+                                Divider()
+                                YOffsetRow(settings.canvasYOffset, tint, actions.onCanvasYOffset)
+                            }
+                        }
+                    }
                 }
 
                 Group("Lyrics")
@@ -211,6 +256,12 @@ fun SettingsSheet(
                     SwitchRow("Shadows behind controls", "A faint halo that keeps text and icons readable on any picture", settings.shadows, tint, actions.onShadows)
                     Divider()
                     SwitchRow("Keep screen on", "For a desk or wall display", settings.keepAwake, tint, actions.onAwake)
+                    Divider()
+                    SwitchRow(
+                        "Uncropped album art",
+                        "Show the whole cover as a clean card, like any music player. Turns the Canvas video off while on",
+                        settings.artUncropped, tint, actions.onArtUncropped,
+                    )
                 }
 
                 Group("About")
@@ -392,80 +443,182 @@ private fun Button(
 }
 
 /**
- * Adds the `sp_dc` cookie so Canvas can be fetched inside the app. It can't be read from another browser
- * automatically (it is HttpOnly), so: log in at open.spotify.com anywhere, copy the cookie value, paste it here.
+ * Vertical position of the full-screen Canvas: − and + step buttons (5% per tap) around a label that shows the
+ * current position. Tapping the label recentres it.
  */
 @Composable
-private fun SessionBlock(hasSession: Boolean, accent: Color, actions: SheetActions) {
-    var manual by remember { mutableStateOf(false) }
-    var text by remember { mutableStateOf("") }
-    var bad by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(vertical = 13.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BasicText("Spotify session", Modifier.weight(1f), style = TextStyle(Text0, 15.sp, FontWeight.Medium))
-            if (hasSession) {
-                BasicText(
-                    "Saved",
-                    Modifier.clip(CircleShape).background(Color(0xFF4ADE80).copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 3.dp),
-                    style = TextStyle(Color(0xFF4ADE80), 12.sp, FontWeight.SemiBold),
-                )
-            }
+private fun YOffsetRow(offset: Float, accent: Color, onChange: (Float) -> Unit) {
+    val step = 0.05f
+    val label = when {
+        offset < -0.02f -> "↑ ${(-offset * 100).toInt()}% up"
+        offset > 0.02f  -> "↓ ${(offset  * 100).toInt()}% down"
+        else            -> "Centered"
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            BasicText("Vertical position", style = TextStyle(Text0, 15.sp, FontWeight.Medium))
+            Spacer(Modifier.height(1.dp))
+            BasicText("Which part of the video stays in view when it is cropped", style = TextStyle(Text2, 12.sp))
         }
-        Spacer(Modifier.height(4.dp))
-        BasicText(
-            if (hasSession) "Stored encrypted on this device. Canvas is fetched straight from Spotify, nothing is hosted."
-            else "Log in at open.spotify.com in any browser, copy the sp_dc cookie value (desktop: DevTools, Application, Cookies), then paste it here. Unofficial; may conflict with Spotify's terms.",
-            style = TextStyle(Text2, 12.sp, lineHeight = 17.sp),
-        )
-        if (bad) BasicText("The clipboard doesn't contain an sp_dc value.", Modifier.padding(top = 6.dp), style = TextStyle(Danger, 12.sp))
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (hasSession) {
-                Button("Remove session", primary = false, onClick = actions.onSignOut)
-            } else {
-                Button("Open Spotify", primary = false, onClick = actions.onOpenSpotify)
-                Button("Paste", primary = true, accent = accent, onClick = { bad = !actions.onPasteClipboard() })
-            }
-            Button(if (manual) "Hide" else "Type", primary = false, onClick = { manual = !manual })
+        Spacer(Modifier.width(8.dp))
+        // − button
+        StepButton("−", accent) { onChange((offset - step).coerceIn(-1f, 1f)) }
+        Spacer(Modifier.width(6.dp))
+        // Label (tap to reset)
+        Box(
+            Modifier
+                .widthIn(min = 72.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .clickableNoRipple { onChange(0f) }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            BasicText(label, style = TextStyle(Text1, 12.sp, FontWeight.SemiBold))
         }
-        AnimatedVisibility(manual, enter = expandVertically(tween(220)) + fadeIn(), exit = shrinkVertically(tween(180)) + fadeOut()) {
-            Column(Modifier.padding(top = 12.dp)) {
-                InputField(text, "sp_dc value", KeyboardType.Password, isError = bad) { text = it; bad = false }
-                Spacer(Modifier.height(8.dp))
-                Button("Save", primary = true, accent = accent, onClick = {
-                    if (actions.onPasteSession(text)) { text = ""; manual = false } else bad = true
-                })
-            }
-        }
+        Spacer(Modifier.width(6.dp))
+        // + button
+        StepButton("+", accent) { onChange((offset + step).coerceIn(-1f, 1f)) }
     }
 }
 
+/** Small square icon-style button for step controls. */
 @Composable
-private fun ServiceUrl(value: String, onChange: (String) -> Unit) {
-    var open by remember { mutableStateOf(value.isNotBlank()) }
-    var text by remember(value) { mutableStateOf(value) }
-    val valid = text.isBlank() || app.spotwall.cleanCanvasUrl(text) != null
-    val turn by animateFloatAsState(if (open) 180f else 0f, tween(220), label = "chevron")
-    Column(Modifier.fillMaxWidth()) {
+private fun StepButton(label: String, accent: Color, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(accent.copy(alpha = 0.18f))
+            .clickableNoRipple(onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(label, style = TextStyle(accent, 20.sp, FontWeight.Bold))
+    }
+}
+
+/**
+ * Chooses which Canvas source is used: a Spotify session (sp_dc cookie) or a service URL you host. Both stay saved
+ * while you switch, so tapping a tab never deletes anything; "Remove session" is the only thing that signs out.
+ */
+@Composable
+private fun CanvasSourcePicker(
+    useService: Boolean,
+    hasSession: Boolean,
+    canvasUrl: String,
+    accent: Color,
+    actions: SheetActions,
+) {
+    val tab = useService
+    Column(Modifier.fillMaxWidth().padding(vertical = 13.dp)) {
+        BasicText("Canvas source", style = TextStyle(Text0, 15.sp, FontWeight.Medium))
+        Spacer(Modifier.height(4.dp))
+        BasicText(
+            "Pick one: a Spotify session (fetched directly) or a URL you host. Switching keeps both saved.",
+            style = TextStyle(Text2, 12.sp, lineHeight = 17.sp),
+        )
+        Spacer(Modifier.height(12.dp))
+
+        // Segmented tab bar
         Row(
-            Modifier.fillMaxWidth().clickableNoRipple { open = !open }.padding(vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.White.copy(alpha = 0.07f))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Column(Modifier.weight(1f)) {
-                BasicText("Use my own Canvas service", style = TextStyle(Text0, 15.sp, FontWeight.Medium))
-                BasicText("Advanced: a server you host instead of a session", style = TextStyle(Text2, 12.sp))
-            }
-            Box(Modifier.size(24.dp).rotate(turn), contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.ChevronDown, 20.dp, { Text1 }, shadow = false)
-            }
-        }
-        AnimatedVisibility(open, enter = expandVertically(tween(220)) + fadeIn(), exit = shrinkVertically(tween(180)) + fadeOut()) {
-            Column(Modifier.padding(bottom = 14.dp)) {
-                InputField(text, "https://your-canvas-service.example.com", KeyboardType.Uri, isError = !valid) {
-                    text = it
-                    if (it.isBlank() || app.spotwall.cleanCanvasUrl(it) != null) onChange(it)
+            @Composable
+            fun Tab(label: String, selected: Boolean, onClick: () -> Unit) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                        .clickableNoRipple(onClick)
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText(label, style = TextStyle(if (selected) Text0 else Text2, 13.sp, FontWeight.SemiBold))
                 }
-                if (!valid) BasicText("Must start with https://", Modifier.padding(top = 6.dp), style = TextStyle(Danger, 12.sp))
+            }
+            Tab("Spotify Session", selected = !tab) { actions.onCanvasSource(false) }
+            Tab("Service URL", selected = tab) { actions.onCanvasSource(true) }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        AnimatedContent(tab, label = "canvasSource") { useUrl: Boolean ->
+            if (!useUrl) {
+                // ── Spotify session block ─────────────────────────────────────────
+                var manual by remember { mutableStateOf(false) }
+                var text by remember { mutableStateOf("") }
+                var bad by remember { mutableStateOf(false) }
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        BasicText("sp_dc session cookie", Modifier.weight(1f), style = TextStyle(Text1, 13.sp))
+                        if (hasSession) {
+                            BasicText(
+                                "Saved",
+                                Modifier.clip(CircleShape).background(Color(0xFF4ADE80).copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 3.dp),
+                                style = TextStyle(Color(0xFF4ADE80), 12.sp, FontWeight.SemiBold),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    BasicText(
+                        if (hasSession) "Stored encrypted on this device. Canvas is fetched straight from Spotify."
+                        else "Log in at open.spotify.com, copy the sp_dc cookie (DevTools → Application → Cookies), paste below. Unofficial.",
+                        style = TextStyle(Text2, 12.sp, lineHeight = 17.sp),
+                    )
+                    if (bad) BasicText("Clipboard doesn't contain an sp_dc value.", Modifier.padding(top = 6.dp), style = TextStyle(Danger, 12.sp))
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hasSession) {
+                            Button("Remove session", primary = false, onClick = actions.onSignOut)
+                        } else {
+                            Button("Open Spotify", primary = false, onClick = actions.onOpenSpotify)
+                            Button("Paste", primary = true, accent = accent, onClick = { bad = !actions.onPasteClipboard() })
+                        }
+                        Button(if (manual) "Hide" else "Type", primary = false, onClick = { manual = !manual })
+                    }
+                    AnimatedVisibility(manual, enter = expandVertically(tween(220)) + fadeIn(), exit = shrinkVertically(tween(180)) + fadeOut()) {
+                        Column(Modifier.padding(top = 12.dp)) {
+                            InputField(text, "sp_dc value", KeyboardType.Password, isError = bad) { text = it; bad = false }
+                            Spacer(Modifier.height(8.dp))
+                            Button("Save", primary = true, accent = accent, onClick = {
+                                if (actions.onPasteSession(text)) { text = ""; manual = false } else bad = true
+                            })
+                        }
+                    }
+                }
+            } else {
+                // ── Service URL block ─────────────────────────────────────────────
+                var text by remember(canvasUrl) { mutableStateOf(canvasUrl) }
+                val valid = text.isBlank() || app.spotwall.cleanCanvasUrl(text) != null
+                Column {
+                    BasicText(
+                        "HTTPS base URL of a Canvas service you host (see CANVAS.md).",
+                        style = TextStyle(Text2, 12.sp, lineHeight = 17.sp),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    InputField(text, "https://your-canvas-service.example.com", KeyboardType.Uri, isError = !valid) {
+                        text = it
+                        if (it.isBlank() || app.spotwall.cleanCanvasUrl(it) != null) actions.onCanvasUrl(it)
+                    }
+                    if (!valid) {
+                        BasicText("Must start with https://", Modifier.padding(top = 6.dp), style = TextStyle(Danger, 12.sp))
+                    } else if (text.isNotBlank()) {
+                        BasicText(
+                            "Canvas fetched from your service, not from Spotify.",
+                            Modifier.padding(top = 6.dp),
+                            style = TextStyle(Text2, 12.sp),
+                        )
+                    }
+                }
             }
         }
     }
