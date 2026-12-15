@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
@@ -38,6 +39,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.DisposableEffect
@@ -91,12 +93,13 @@ import app.spotwall.spotify.QueueItem
 import app.spotwall.spotify.TrackInfo
 
 private const val IDLE_MS = 5_000L
+private val PLAYER_MAX_WIDTH = 420.dp
 private const val WAKE_GUARD_MS = 600L
 
 private enum class Panel { Lyrics, Queue, None }
 
 @Composable
-fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit) {
+fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> Unit) {
     val track by vm.track.collectAsStateWithLifecycle()
     val modes by vm.modes.collectAsStateWithLifecycle()
     val cover by vm.cover.collectAsStateWithLifecycle()
@@ -253,7 +256,11 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit) {
                         Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 28.dp),
                         horizontalArrangement = Arrangement.spacedBy(48.dp),
                     ) {
-                        Box(Modifier.weight(0.42f).fillMaxHeight(), contentAlignment = Alignment.BottomStart) { player() }
+                        // On tablets the left half is very wide; keep the player a compact block (about a third of a 1280dp
+                        // screen), as in Velours, instead of stretching title, seek bar and controls across it.
+                        Box(Modifier.weight(0.42f).fillMaxHeight(), contentAlignment = Alignment.BottomStart) {
+                            Box(Modifier.widthIn(max = PLAYER_MAX_WIDTH)) { player() }
+                        }
                         // With no right pane the player keeps its compact width at the bottom left.
                         if (!fullMedia) {
                             Box(Modifier.weight(0.58f).fillMaxHeight().offset(x = -GLOW_ROOM)) { right() }
@@ -307,6 +314,7 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit) {
                 },
                 onSignOut = vm::clearCanvasSession,
                 onPasteSession = vm::saveCanvasSession,
+                onShowIntro = { sheetOpen = false; onShowIntro() },
                 onLogout = { sheetOpen = false; onLogout() },
                 onClose = { sheetOpen = false },
             ),
@@ -353,13 +361,18 @@ private fun MediaBackdrop(
     ) {
         Box(
             Modifier
+                // The video is scaled to fill-and-crop its box; without this it spills past the cover area.
+                .clipToBounds()
                 .then(
                     if (landscape) {
                         Modifier
                             .fillMaxHeight()
                             .layout { measurable, c ->
                                 val h = c.maxHeight
-                                val w = (h + (c.maxWidth - h) * spreadState.value).toInt()
+                                // Square on a phone; on wide tablets cap it so the cover stops where the lyrics begin
+                                // instead of showing through behind them.
+                                val blended = minOf(h, (c.maxWidth * 0.46f).toInt())
+                                val w = (blended + (c.maxWidth - blended) * spreadState.value).toInt()
                                 val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
                                 layout(w, h) { placeable.place(0, 0) }
                             }
@@ -515,7 +528,9 @@ private fun RightPane(
     fadeTop: androidx.compose.ui.unit.Dp,
 ) {
     val widthDp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
-    val fontSize = (if (widthDp >= 900.dp) 38.sp else 28.sp) * scale
+    // Lyrics grow with the screen: 38sp up to ~1000dp wide, then proportionally (capped) on tablets.
+    val wide = if (widthDp >= 900.dp) (widthDp.value / 1000f).coerceIn(1f, 1.3f) else 1f
+    val fontSize = (if (widthDp >= 900.dp) 38.sp else 28.sp) * wide * scale
     AnimatedContent(
         targetState = panel,
         transitionSpec = {

@@ -55,7 +55,9 @@ class RemoteCanvasSource(baseUrl: String) : CanvasSource {
 
         /** First Canvas URL in the response, only if it is HTTPS and served from Spotify's CDN. */
         fun parse(body: String): String? = try {
-            val list = JSONObject(body).optJSONObject("data")?.optJSONArray("canvasesList")
+            val root = JSONObject(body)
+            // Services differ: some wrap the list in {"data": {...}}, others return {"canvasesList": [...]} directly.
+            val list = (root.optJSONObject("data") ?: root).optJSONArray("canvasesList")
             val url = list?.optJSONObject(0)?.optString("canvasUrl").orEmpty()
             url.takeIf { isTrustedVideoUrl(it) }
         } catch (_: JSONException) {

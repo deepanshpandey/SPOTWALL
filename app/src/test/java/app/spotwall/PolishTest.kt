@@ -26,6 +26,8 @@ class CanvasUrlTest {
     @Test
     fun acceptsOnlyHttpsAndTrimsTrailingSlash() {
         assertEquals("https://canvas.example.com", cleanCanvasUrl("  https://canvas.example.com/ "))
+        assertEquals("https://canvas.example.com", cleanCanvasUrl("https://canvas.example.com/api/canvas"))
+        assertEquals("https://canvas.example.com", cleanCanvasUrl("https://canvas.example.com/api/canvas/"))
         assertNull(cleanCanvasUrl("http://192.168.1.5:3000"))
         assertNull(cleanCanvasUrl("https://"))
         assertNull(cleanCanvasUrl("https://a b.com"))

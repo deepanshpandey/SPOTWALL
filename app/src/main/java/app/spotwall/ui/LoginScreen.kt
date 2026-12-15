@@ -3,6 +3,7 @@ package app.spotwall.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -13,6 +14,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
+import app.spotwall.Links
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -20,7 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun LoginScreen(configured: Boolean, failed: Boolean, onLogin: () -> Unit) {
+fun LoginScreen(configured: Boolean, failed: Boolean, onLogin: () -> Unit, onTour: () -> Unit) {
+    val uri = LocalUriHandler.current
     Column(
         Modifier.fillMaxSize().background(DefaultLook.bgDeep).padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -53,6 +57,12 @@ fun LoginScreen(configured: Boolean, failed: Boolean, onLogin: () -> Unit) {
         if (failed) {
             Spacer(Modifier.height(16.dp))
             BasicText("Login failed. Please try again.", style = TextStyle(color = TextMuted, fontSize = 14.sp))
+        }
+        Spacer(Modifier.height(28.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Take the tour", Modifier.clickableNoRipple(onTour))
+            Pill("GitHub", Modifier.clickableNoRipple { uri.openUri(Links.GITHUB) })
+            Pill("Canvas guide", Modifier.clickableNoRipple { uri.openUri(Links.CANVAS_GUIDE) })
         }
     }
 }

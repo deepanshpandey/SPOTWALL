@@ -8,6 +8,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import app.spotwall.ui.Onboarding
+import androidx.compose.ui.Modifier
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -30,11 +38,29 @@ class MainActivity : ComponentActivity() {
         setContent {
             val loggedIn by vm.loggedIn.collectAsStateWithLifecycle()
             val failed by vm.loginFailed.collectAsStateWithLifecycle()
-            if (loggedIn) {
-                NowPlayingScreen(vm, onLogout = vm::logout)
-            } else {
-                LoginScreen(vm.isConfigured, failed) {
-                    startActivity(Intent(Intent.ACTION_VIEW, vm.beginLogin()))
+            val settings by vm.settings.state.collectAsStateWithLifecycle()
+            // The walkthrough runs on first launch and can be reopened from Settings or the login screen.
+            var tourOpen by rememberSaveable { mutableStateOf(false) }
+            val login = { startActivity(Intent(Intent.ACTION_VIEW, vm.beginLogin())) }
+            val finishTour = {
+                tourOpen = false
+                vm.settings.setSeenIntro(true)
+            }
+
+            Box(Modifier.fillMaxSize()) {
+                when {
+                    loggedIn -> NowPlayingScreen(vm, onLogout = vm::logout, onShowIntro = { tourOpen = true })
+                    !settings.seenIntro -> Onboarding(vm.isConfigured, false, failed, onLogin = {
+                        vm.settings.setSeenIntro(true)
+                        login()
+                    }, onFinish = finishTour)
+                    else -> LoginScreen(vm.isConfigured, failed, onLogin = login, onTour = { tourOpen = true })
+                }
+                if (tourOpen) {
+                    Onboarding(vm.isConfigured, loggedIn, failed, onLogin = {
+                        finishTour()
+                        login()
+                    }, onFinish = finishTour)
                 }
             }
         }

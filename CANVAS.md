@@ -26,6 +26,34 @@ paste its HTTPS URL into **Or a Canvas service URL you host** (or set `CANVAS_AP
 A stored session wins over a URL when both are set. Only HTTPS is accepted; for a service on your own machine,
 put a tunnel in front of it (for example `cloudflared tunnel --url http://localhost:3000`).
 
+## 3. A ready-made community service
+
+If you just want to try Canvas without signing in or hosting anything, there is a public instance of the
+service from option 2 running here:
+
+```
+https://spotify-canvas-api-three.vercel.app/api/canvas
+```
+
+In the app, long-press, open **Settings**, expand **Use my own Canvas service**, and paste
+`https://spotify-canvas-api-three.vercel.app` (pasting the full `/api/canvas` URL works too).
+
+Try it from a terminal first; this is the sample track from the Canvas API's own docs:
+
+```sh
+curl "https://spotify-canvas-api-three.vercel.app/api/canvas?trackId=3OHfY25tqY28d16oZczHc8"
+```
+
+It answers `{"canvasesList":[{"canvasUrl":"https://canvaz.scdn.co/...mp4", ...}]}`, or an empty list for tracks
+without a Canvas. The track ID is the 22-character ID at the end of a Spotify track link.
+
+Keep in mind:
+
+- It is a personal instance run on one person's Spotify session. It is shared goodwill, not a service: it can be
+  rate-limited, change, or disappear at any time.
+- Each lookup sends the Spotify **track ID** (not your account, listening history or anything else) to that server.
+- For reliability and privacy, host your own (option 2) once you rely on it.
+
 ## Notes
 
 - Treat `sp_dc` like a password: it is full access to your Spotify account. Never commit it or ship it in an APK.

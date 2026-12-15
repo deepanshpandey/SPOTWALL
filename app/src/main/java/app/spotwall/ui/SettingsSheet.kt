@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -93,6 +94,7 @@ class SheetActions(
     val onPasteClipboard: () -> Boolean,
     val onSignOut: () -> Unit,
     val onPasteSession: (String) -> Boolean,
+    val onShowIntro: () -> Unit,
     val onLogout: () -> Unit,
     val onClose: () -> Unit,
 )
@@ -206,6 +208,11 @@ fun SettingsSheet(
                     SwitchRow("Shadows behind controls", "A faint halo that keeps text and icons readable on any picture", settings.shadows, tint, actions.onShadows)
                     Divider()
                     SwitchRow("Keep screen on", "For a desk or wall display", settings.keepAwake, tint, actions.onAwake)
+                }
+
+                Group("About")
+                Card {
+                    AboutRows(actions.onShowIntro)
                 }
 
                 Spacer(Modifier.height(20.dp))
@@ -520,4 +527,31 @@ private fun FontField(title: String, current: String, message: String, accent: C
             )
         }
     }
+}
+
+/** Links to the project, plus a way to replay the first-run walkthrough. */
+@Composable
+private fun AboutRows(onShowIntro: () -> Unit) {
+    val uri = LocalUriHandler.current
+    @Composable
+    fun Row(title: String, subtitle: String, onClick: () -> Unit) {
+        androidx.compose.foundation.layout.Row(
+            Modifier.fillMaxWidth().clickableNoRipple(onClick).padding(vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                BasicText(title, style = TextStyle(Text0, 15.sp, FontWeight.Medium))
+                BasicText(subtitle, style = TextStyle(Text2, 12.sp))
+            }
+            BasicText("\u203A", style = TextStyle(Text2, 22.sp))
+        }
+    }
+    Row("Show the intro again", "A quick tour of what Spotwall does", onShowIntro)
+    Divider()
+    Row("Source code on GitHub", "Report issues, read the code, contribute") { uri.openUri(app.spotwall.Links.GITHUB) }
+    Divider()
+    Row("Canvas guide", "How to turn on Canvas videos, plus a ready-made service") { uri.openUri(app.spotwall.Links.CANVAS_GUIDE) }
+    Divider()
+    Row("Credits", "The projects that made this possible") { uri.openUri(app.spotwall.Links.CREDITS) }
+    Hint("Spotwall ${app.spotwall.BuildConfig.VERSION_NAME}. Independent; not affiliated with Spotify.")
 }

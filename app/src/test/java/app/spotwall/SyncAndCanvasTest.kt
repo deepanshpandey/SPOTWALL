@@ -58,6 +58,13 @@ class CanvasParseTest {
     fun acceptsSpotifyCdnHttps() = assertEquals("https://canvaz.scdn.co/upload/x/video/y.cnvs.mp4", RemoteCanvasSource.parse(ok))
 
     @Test
+    fun acceptsListWithoutDataWrapper() {
+        val flat = """{"canvasesList":[{"canvasUrl":"https://canvaz.scdn.co/upload/x/video/y.cnvs.mp4"}]}"""
+        assertEquals("https://canvaz.scdn.co/upload/x/video/y.cnvs.mp4", RemoteCanvasSource.parse(flat))
+        assertNull(RemoteCanvasSource.parse("""{"canvasesList":[]}"""))
+    }
+
+    @Test
     fun rejectsOtherHosts() {
         assertNull(RemoteCanvasSource.parse(ok.replace("canvaz.scdn.co", "evil.example.com")))
         assertNull(RemoteCanvasSource.parse(ok.replace("canvaz.scdn.co", "scdn.co.evil.com")))

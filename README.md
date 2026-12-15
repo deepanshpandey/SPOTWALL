@@ -41,8 +41,12 @@ It also works in portrait:
 - **Blended artwork.** The cover (or Canvas video) dissolves at both sides into tones sampled from the cover's own edges, so the art, the background and the lyrics read as one surface.
 - **Accent from the album art.** Colours are picked with Android Palette and re-expressed in OKLCH, so text stays readable on any cover.
 - **Light and dark themes that follow the picture.** Bright covers switch the whole screen to dark ink on a light wash.
-- **Synced lyrics** from [LRCLIB](https://lrclib.net). The current line fills with a soft-edged karaoke sweep and a glow. Tap a line to seek, scroll to browse; auto-follow resumes after 3 seconds. Titles like `Song (feat. X) - Remastered` are retried without the suffix.
+- **Synced lyrics** from [LRCLIB](https://lrclib.net). The current line fills with a soft-edged karaoke sweep, and a glow follows the sweep word by word (the word being sung and the next one light up). Tap a line to seek, scroll to browse; auto-follow resumes after 3 seconds. Titles like `Song (feat. X) - Remastered` are retried without the suffix.
 - **Canvas looping video.** When a song has none, the cover art takes its place.
+- **Portrait keeps the cover clear.** The cover sits at the top and the lyrics start just below it, fading in.
+- **Your own fonts.** Paste a Google Fonts link (or just a name) in Settings for the app text and, separately, the lyrics. Fonts are downloaded once and kept on the device.
+- **First-run intro.** A short walkthrough (what it does, the gestures, optional Canvas, connecting Spotify) with links to the source, the Canvas guide and the credits. Replay it any time from Settings → About.
+- **Tablet-friendly.** On wide screens the title, seek bar and controls stay a compact block instead of stretching across half the display.
 - **No lyrics, no clutter.** With no lyrics (or with the panel hidden) the picture spreads over the whole screen and the player stays at the bottom left.
 - **Apple Music-style controls.** Double-triangle rewind and fast-forward, bold rounded pause, press feedback, and a seek bar that thickens as you drag.
 - **Idle mode.** After a few seconds without a touch, the controls fade away and the title, artist and seek bar glide down to the bottom edge. The first touch only wakes the screen.
@@ -108,7 +112,7 @@ Keyboard shortcuts work with a hardware keyboard: `Space` play/pause, `L`, `Q`, 
 
 ## Canvas videos
 
-Spotify has no public Canvas API, so this feature is **unofficial and optional**. Spotwall can fetch Canvas directly with your own Spotify web session (the `sp_dc` cookie, stored encrypted on the device) or through a small service you host yourself. Setup steps, the trade-offs, and the risks are in **[CANVAS.md](CANVAS.md)**.
+Spotify has no public Canvas API, so this feature is **unofficial and optional**. Spotwall can fetch Canvas directly with your own Spotify web session (the `sp_dc` cookie, stored encrypted on the device) or through a small service you host yourself. Setup steps, the trade-offs, and the risks are in **[CANVAS.md](CANVAS.md)**, which also lists a ready-made community service you can try without hosting anything.
 
 Treat `sp_dc` like a password, and keep this feature to personal use: it may conflict with Spotify's terms. Everything else in the app uses only the official Web API.
 
@@ -136,7 +140,8 @@ app/src/main/java/app/spotwall/
 
 - Controlling playback needs Spotify Premium.
 - The Web API gives no play counts, no "like" without an extra permission (not requested), and no audio analysis for the equalizer, so the badge is decorative.
-- The typeface is the system font; Spotify's own typeface cannot be bundled.
+- The default typeface is the system font (Spotify's own typeface cannot be bundled); any Google Font can be chosen in Settings.
+- The glow and the soft shadows use a blur effect that needs Android 12+; older versions get a simpler glow and no shadows.
 - Cover art is at most 640 px, so full-screen art without a Canvas video looks soft.
 - Canvas depends on unofficial endpoints and a community-maintained secret list; it can break whenever Spotify changes them.
 

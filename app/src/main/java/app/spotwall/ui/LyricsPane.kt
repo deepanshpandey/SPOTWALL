@@ -29,13 +29,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -195,11 +203,20 @@ private fun LyricRow(
         progress = progress,
         fontSize = fontSize,
         glow = if (isActive) glow else null,
-        active = isActive,
+        phase = when {
+            isActive -> Phase.Singing
+            isPast || plain -> Phase.Done
+            else -> Phase.Ahead
+        },
         modifier = Modifier
             .fillMaxWidth()
             .then(click)
-            .graphicsLayer { this.alpha = alpha }
+            // ModulateAlpha fades each draw instead of rendering the row into a buffer first, so the glow can spill
+            // past the row's edges without being cropped while the row fades in or out.
+            .graphicsLayer {
+                this.alpha = alpha
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            }
             // Horizontal room inside the layer so the glow is not clipped while a line fades.
             .padding(horizontal = GLOW_ROOM, vertical = 12.dp),
     )
@@ -224,63 +241,173 @@ private class LayoutHolder {
     var result: TextLayoutResult? = null
 }
 
-/** Dim text with a bright copy revealed left-to-right (line by line when wrapped) as [progress] grows. */
+/** How far a lyric line is along: not sung yet, being sung now, or already sung (and unsynced text). */
+private enum class Phase { Ahead, Singing, Done }
+
+/** Where the karaoke edge is: which wrapped line it is on, and its x position there. Null once the line is done. */
+private class Head(val line: Int, val x: Float)
+
+private fun sweepHead(layout: TextLayoutResult, p: Float): Head? {
+    var total = 0f
+    for (i in 0 until layout.lineCount) total += layout.getLineRight(i) - layout.getLineLeft(i)
+    var remaining = total * p
+    for (i in 0 until layout.lineCount) {
+        val left = layout.getLineLeft(i)
+        val width = (layout.getLineRight(i) - left).coerceAtLeast(1f)
+        if (remaining >= width) {
+            remaining -= width
+            continue
+        }
+        return Head(i, left + remaining)
+    }
+    return null
+}
+
+/**
+ * Paints the travelling glow: the letters in the accent colour, restricted to a window around the karaoke edge,
+ * blurred, and then the letter shapes themselves are cut back out. What remains is light *around* the words, so
+ * the semi-transparent unsung words are not tinted and the sung ones stay pure white on top.
+ * Both layers are larger than the text box so the blur can spread without being cropped.
+ */
+private fun DrawScope.drawGlow(
+    layout: TextLayoutResult,
+    p: Float,
+    glow: Color,
+    fontPx: Float,
+    blurred: GraphicsLayer,
+    cutOut: GraphicsLayer,
+) {
+    val head = sweepHead(layout, p) ?: return
+    // The glow eases out over the last stretch of the line instead of cutting off.
+    val strength = if (p < 0.9f) 1f else (1f - (p - 0.9f) / 0.1f).coerceIn(0f, 1f)
+    if (strength <= 0f) return
+
+    val radius = fontPx * 0.42f
+    val pad = (radius * 3f).toInt()
+    val bounds = IntSize(size.width.toInt() + 2 * pad, size.height.toInt() + 2 * pad)
+    val behind = fontPx * 0.8f
+    val ahead = fontPx * 2.8f
+    val feather = fontPx * 0.9f
+
+    blurred.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+    blurred.renderEffect = BlurEffect(radius, radius, TileMode.Decal)
+    blurred.record(this, layoutDirection, bounds) {
+        translate(pad.toFloat(), pad.toFloat()) {
+            // Two passes thicken the thin blurred letters into a visible halo.
+            drawText(layout, color = glow.copy(alpha = 1f))
+            drawText(layout, color = glow.copy(alpha = 1f))
+            for (i in 0 until layout.lineCount) {
+                val top = layout.getLineTop(i)
+                val h = layout.getLineBottom(i) - top
+                val brush: Brush = if (head.line != i) {
+                    SolidColor(Color.Transparent)
+                } else {
+                    val start = head.x - behind - feather
+                    val end = head.x + ahead + feather
+                    val span = end - start
+                    val on = Color.Black.copy(alpha = strength)
+                    Brush.horizontalGradient(
+                        0f to Color.Transparent,
+                        (feather / span) to on,
+                        ((span - feather) / span) to on,
+                        1f to Color.Transparent,
+                        startX = start, endX = end,
+                    )
+                }
+                drawRect(brush, Offset(0f, top), Size(this.size.width, h), blendMode = BlendMode.DstIn)
+            }
+        }
+    }
+
+    cutOut.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+    cutOut.record(this, layoutDirection, bounds) {
+        drawLayer(blurred)
+        translate(pad.toFloat(), pad.toFloat()) {
+            drawText(layout, color = Color.Black, blendMode = BlendMode.DstOut)
+        }
+    }
+    translate(-pad.toFloat(), -pad.toFloat()) { drawLayer(cutOut) }
+}
+
+/**
+ * Dim text with a bright copy revealed left-to-right (line by line when wrapped) as [progress] grows.
+ *
+ * While a line is being sung, a glow travels with the sweep: a blurred copy of the actual letters (in the
+ * accent colour) sits underneath, masked to a window just behind and ahead of the edge, so the word being sung
+ * and the next one light up and the light glides on instead of jumping. The blur is not clipped to the text box.
+ */
 @Composable
-private fun KaraokeText(text: String, progress: () -> Float, fontSize: TextUnit, glow: Color?, active: Boolean, modifier: Modifier) {
+private fun KaraokeText(text: String, progress: () -> Float, fontSize: TextUnit, glow: Color?, phase: Phase, modifier: Modifier) {
     val holder = remember { LayoutHolder() }
-    // The halo lives on the unclipped dim layer, so the karaoke sweep never cuts it into a box. Its radius follows
-    // the text size, so portrait (smaller type) glows as visibly as landscape.
-    val fontPx = with(LocalDensity.current) { fontSize.toPx() }
+    val density = LocalDensity.current
+    val fontPx = with(density) { fontSize.toPx() }
     val ink = Ink.light
     val family = Fonts.lyrics
-    val base = remember(fontSize, glow, ink, family) {
+    val softGlow = glow != null && SoftShadowSupported
+    val base = remember(fontSize, ink, family, glow, softGlow) {
         lyricStyle(TextPrimary.copy(alpha = 0.62f), fontSize).let {
-            if (glow == null) it else it.copy(shadow = Shadow(glow.copy(alpha = 0.9f), Offset.Zero, blurRadius = fontPx * 0.55f))
+            // Below Android 12 there is no blur effect; fall back to a plain halo on the dim layer.
+            if (glow != null && !SoftShadowSupported) it.copy(shadow = Shadow(glow.copy(alpha = 0.9f), Offset.Zero, fontPx * 0.55f)) else it
         }
     }
     val fill = remember(fontSize, ink, family) { lyricStyle(TextPrimary, fontSize) }
-    Box(modifier) {
-        BasicText(text, style = base)
-        BasicText(
-            text,
-            style = fill,
-            onTextLayout = { holder.result = it },
-            modifier = (if (active) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen } else Modifier)
-                .drawWithContent {
-                    val p = progress()
-                    if (p <= 0f) return@drawWithContent
-                    drawContent()
-                    if (p >= 1f) return@drawWithContent
-                    val layout = holder.result ?: return@drawWithContent
-                    // Reveal left to right (line by line when wrapped) with a soft edge: the bright copy is
-                    // drawn in full, then erased ahead of the sweep by a gradient mask.
-                    var total = 0f
-                    for (i in 0 until layout.lineCount) total += layout.getLineRight(i) - layout.getLineLeft(i)
-                    var remaining = total * p
-                    val feather = fontSize.toPx() * 0.5f
-                    for (i in 0 until layout.lineCount) {
-                        val left = layout.getLineLeft(i)
-                        val width = (layout.getLineRight(i) - left).coerceAtLeast(1f)
-                        val top = layout.getLineTop(i)
-                        val h = layout.getLineBottom(i) - top
-                        if (remaining >= width) {
-                            remaining -= width
-                            continue
+
+    // The glow is painted behind the text, with the letters cut out of it, so the lyrics stay crisp and untinted.
+    val glowModifier = if (softGlow && phase == Phase.Singing) {
+        val blurred = rememberGraphicsLayer()
+        val cutOut = rememberGraphicsLayer()
+        Modifier.drawWithContent {
+            val layout = holder.result
+            if (layout != null && glow != null) drawGlow(layout, progress(), glow, fontPx, blurred, cutOut)
+            drawContent()
+        }
+    } else {
+        Modifier
+    }
+    Box(modifier.then(glowModifier)) {
+        if (phase != Phase.Done) BasicText(text, style = base)
+        if (phase != Phase.Ahead) {
+            BasicText(
+                text,
+                style = fill,
+                onTextLayout = { holder.result = it },
+                modifier = (if (phase == Phase.Singing) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen } else Modifier)
+                    .drawWithContent {
+                        val p = progress()
+                        if (p <= 0f) return@drawWithContent
+                        drawContent()
+                        if (p >= 1f) return@drawWithContent
+                        val layout = holder.result ?: return@drawWithContent
+                        // Reveal left to right (line by line when wrapped) with a soft edge: the bright copy is
+                        // drawn in full, then erased ahead of the sweep by a gradient mask.
+                        var total = 0f
+                        for (i in 0 until layout.lineCount) total += layout.getLineRight(i) - layout.getLineLeft(i)
+                        var remaining = total * p
+                        val feather = fontPx * 0.5f
+                        for (i in 0 until layout.lineCount) {
+                            val left = layout.getLineLeft(i)
+                            val width = (layout.getLineRight(i) - left).coerceAtLeast(1f)
+                            val top = layout.getLineTop(i)
+                            val h = layout.getLineBottom(i) - top
+                            if (remaining >= width) {
+                                remaining -= width
+                                continue
+                            }
+                            val brush = if (remaining <= 0f) {
+                                SolidColor(Color.Transparent)
+                            } else {
+                                val edge = left - feather + remaining / width * (width + 2 * feather)
+                                Brush.horizontalGradient(
+                                    0f to Color.Black, 1f to Color.Transparent,
+                                    startX = edge - feather, endX = edge + feather,
+                                )
+                            }
+                            drawRect(brush, Offset(0f, top), Size(size.width, h), blendMode = BlendMode.DstIn)
+                            remaining = 0f
                         }
-                        val brush = if (remaining <= 0f) {
-                            SolidColor(Color.Transparent)
-                        } else {
-                            val edge = left - feather + remaining / width * (width + 2 * feather)
-                            Brush.horizontalGradient(
-                                0f to Color.Black, 1f to Color.Transparent,
-                                startX = edge - feather, endX = edge + feather,
-                            )
-                        }
-                        drawRect(brush, Offset(0f, top), Size(size.width, h), blendMode = BlendMode.DstIn)
-                        remaining = 0f
-                    }
-                },
-        )
+                    },
+            )
+        }
     }
 }
 
