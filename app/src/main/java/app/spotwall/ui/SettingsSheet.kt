@@ -1,0 +1,478 @@
+package app.spotwall.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.spotwall.SettingsState
+
+// The sheet is always dark glass, whatever the cover looks like, so it has its own fixed ink.
+private val Text0 = Color(0xFFF4F3F0)
+private val Text1 = Color(0xFFF4F3F0).copy(alpha = 0.64f)
+private val Text2 = Color(0xFFF4F3F0).copy(alpha = 0.40f)
+private val CardFill = Color.White.copy(alpha = 0.055f)
+private val Line = Color.White.copy(alpha = 0.08f)
+private val Danger = Color(0xFFF87171)
+
+/** Everything the sheet needs, so the caller owns state and the sheet stays a pure view. */
+class SheetActions(
+    val onCanvas: (Boolean) -> Unit,
+    val onCanvasUrl: (String) -> Unit,
+    val onGlow: (Boolean) -> Unit,
+    val onAccent: (Boolean) -> Unit,
+    val onAwake: (Boolean) -> Unit,
+    val onAutoHide: (Boolean) -> Unit,
+    val onShadows: (Boolean) -> Unit,
+    val onScale: (Float) -> Unit,
+    val onVolume: (Int) -> Unit,
+    val onOpenSpotify: () -> Unit,
+    val onPasteClipboard: () -> Boolean,
+    val onSignOut: () -> Unit,
+    val onPasteSession: (String) -> Boolean,
+    val onLogout: () -> Unit,
+    val onClose: () -> Unit,
+)
+
+/**
+ * Quick settings, opened with a long press anywhere. A floating glass panel on the right in landscape,
+ * a bottom sheet in portrait.
+ */
+@Composable
+fun SettingsSheet(
+    visible: Boolean,
+    landscape: Boolean,
+    settings: SettingsState,
+    canvasStatus: String,
+    statusColor: Color,
+    volume: Int?,
+    hasSession: Boolean,
+    accent: Color,
+    actions: SheetActions,
+) {
+    // The cover's accent can be dark on light covers; on dark glass it must always read as a bright color.
+    val tint = if (accent.luminance() < 0.45f) lerp(accent, Color.White, 0.55f) else accent
+
+    AnimatedVisibility(visible, enter = fadeIn(tween(220)), exit = fadeOut(tween(180))) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.50f))
+                .pointerInput(Unit) { detectTapGestures { actions.onClose() } },
+        )
+    }
+    AnimatedVisibility(
+        visible,
+        enter = if (landscape) slideInHorizontally(tween(320)) { it } + fadeIn(tween(200))
+        else slideInVertically(tween(320)) { it } + fadeIn(tween(200)),
+        exit = if (landscape) slideOutHorizontally(tween(220)) { it } + fadeOut(tween(160))
+        else slideOutVertically(tween(220)) { it } + fadeOut(tween(160)),
+    ) {
+        Box(
+            Modifier.fillMaxSize().safeDrawingPadding().padding(if (landscape) 12.dp else 0.dp),
+            contentAlignment = if (landscape) Alignment.CenterEnd else Alignment.BottomCenter,
+        ) {
+            val shape = if (landscape) RoundedCornerShape(28.dp) else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            Column(
+                (if (landscape) Modifier.fillMaxHeight().width(400.dp) else Modifier.fillMaxWidth().fillMaxHeight(0.9f))
+                    .clip(shape)
+                    .background(Brush.verticalGradient(listOf(Color(0xF5202228), Color(0xF5121418))))
+                    .background(Brush.radialGradient(listOf(tint.copy(alpha = 0.16f), Color.Transparent), center = Offset(0f, 0f), radius = 900f))
+                    .border(1.dp, Line, shape)
+                    // Swallow taps so only the scrim dismisses.
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(top = if (landscape) 18.dp else 10.dp, bottom = 24.dp),
+            ) {
+                if (!landscape) {
+                    Box(
+                        Modifier.align(Alignment.CenterHorizontally).padding(bottom = 10.dp)
+                            .size(width = 40.dp, height = 4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.22f)),
+                    )
+                }
+                Header(actions.onClose)
+
+                Group("Canvas")
+                Card {
+                    SwitchRow("Canvas video", "Looping artist video behind the player", settings.canvasEnabled, tint, actions.onCanvas)
+                    StatusLine(canvasStatus, statusColor)
+                    Divider()
+                    SessionBlock(hasSession, tint, actions)
+                    Divider()
+                    ServiceUrl(settings.canvasUrl, actions.onCanvasUrl)
+                }
+
+                Group("Lyrics")
+                Card {
+                    SwitchRow("Glow on current line", "A soft halo around the line being sung", settings.glow, tint, actions.onGlow)
+                    Divider()
+                    SwitchRow("Accent from album art", "Tint the glow and background with the cover's color", settings.accentTint, tint, actions.onAccent)
+                    Divider()
+                    SliderRow(
+                        "Text size", "${(settings.lyricsScale * 100).toInt()}%",
+                        ((settings.lyricsScale - SettingsState.SCALE_MIN) / (SettingsState.SCALE_MAX - SettingsState.SCALE_MIN)).coerceIn(0f, 1f),
+                        tint,
+                    ) { actions.onScale(SettingsState.SCALE_MIN + it * (SettingsState.SCALE_MAX - SettingsState.SCALE_MIN)) }
+                }
+
+                Group("Playback")
+                Card {
+                    if (volume != null) {
+                        SliderRow("Spotify volume", "$volume%", volume / 100f, tint) { actions.onVolume((it * 100).toInt()) }
+                    } else {
+                        Hint("Volume can't be changed remotely on this device.")
+                    }
+                }
+
+                Group("Display")
+                Card {
+                    SwitchRow("Hide controls when idle", "Fade to title, artist and the seek bar; touch to bring them back", settings.autoHide, tint, actions.onAutoHide)
+                    Divider()
+                    SwitchRow("Shadows behind controls", "A faint halo that keeps text and icons readable on any picture", settings.shadows, tint, actions.onShadows)
+                    Divider()
+                    SwitchRow("Keep screen on", "For a desk or wall display", settings.keepAwake, tint, actions.onAwake)
+                }
+
+                Spacer(Modifier.height(20.dp))
+                Button("Log out of Spotify", primary = false, danger = true, modifier = Modifier.fillMaxWidth(), onClick = actions.onLogout)
+                Spacer(Modifier.height(14.dp))
+                Hint("Long-press anywhere to open this. Keys: Space play, L lyrics, Q queue, F fullscreen, V canvas, S settings.")
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(onClose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            BasicText("Settings", style = TextStyle(Text0, 26.sp, FontWeight.Bold, letterSpacing = (-0.5).sp))
+            BasicText("Changes apply instantly", style = TextStyle(Text2, 12.sp))
+        }
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.10f))
+                .clickableNoRipple(onClose)
+                .semantics { contentDescription = "Close settings" },
+            contentAlignment = Alignment.Center,
+        ) {
+            GlyphIcon(Glyph.Close, 18.dp, { Text0 }, shadow = false)
+        }
+    }
+}
+
+@Composable
+private fun Group(title: String) {
+    BasicText(
+        title.uppercase(),
+        Modifier.padding(start = 6.dp, top = 22.dp, bottom = 8.dp),
+        style = TextStyle(Text2, 11.sp, FontWeight.SemiBold, letterSpacing = 1.3.sp),
+    )
+}
+
+@Composable
+private fun Card(content: @Composable () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(CardFill)
+            .border(1.dp, Line, RoundedCornerShape(20.dp))
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+    ) { content() }
+}
+
+@Composable
+private fun Divider() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+}
+
+@Composable
+private fun Hint(text: String) {
+    BasicText(text, Modifier.padding(vertical = 10.dp, horizontal = 2.dp), style = TextStyle(Text2, 12.sp, lineHeight = 17.sp))
+}
+
+@Composable
+private fun StatusLine(text: String, color: Color) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.padding(top = 5.dp).size(8.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(10.dp))
+        BasicText(text, style = TextStyle(Text1, 12.sp, lineHeight = 17.sp))
+    }
+}
+
+/** iOS-style switch: the track takes the accent, the thumb glides. */
+@Composable
+private fun SwitchRow(title: String, subtitle: String, checked: Boolean, accent: Color, onChange: (Boolean) -> Unit) {
+    val thumbX by animateDpAsState(if (checked) 20.dp else 0.dp, spring(dampingRatio = 0.7f, stiffness = 700f), label = "thumb")
+    val track by animateColorAsState(if (checked) accent else Color.White.copy(alpha = 0.18f), tween(200), label = "track")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickableNoRipple { onChange(!checked) }
+            .semantics { contentDescription = "$title, ${if (checked) "on" else "off"}" }
+            .padding(vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            BasicText(title, style = TextStyle(Text0, 15.sp, FontWeight.Medium))
+            Spacer(Modifier.height(2.dp))
+            BasicText(subtitle, style = TextStyle(Text2, 12.sp, lineHeight = 16.sp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Box(Modifier.size(width = 48.dp, height = 28.dp).clip(CircleShape).background(track).padding(2.dp)) {
+            Box(Modifier.offset(x = thumbX).size(24.dp).clip(CircleShape).background(if (checked) Color(0xFF111317) else Color.White))
+        }
+    }
+}
+
+@Composable
+private fun SliderRow(title: String, value: String, fraction: Float, accent: Color, onChange: (Float) -> Unit) {
+    // Local copy while dragging so polling or recomposition can't fight the finger.
+    var dragging by remember { mutableFloatStateOf(-1f) }
+    val shown = if (dragging >= 0f) dragging else fraction
+    val grow by animateFloatAsState(if (dragging >= 0f) 1f else 0f, spring(stiffness = 600f), label = "thumbGrow")
+    Column(Modifier.fillMaxWidth().padding(vertical = 13.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BasicText(title, Modifier.weight(1f), style = TextStyle(Text0, 15.sp, FontWeight.Medium))
+            BasicText(
+                value,
+                Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).padding(horizontal = 10.dp, vertical = 3.dp),
+                style = TextStyle(Text1, 12.sp, FontWeight.Medium),
+            )
+        }
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+                .semantics { contentDescription = title }
+                .pointerInput(Unit) { detectTapGestures { o -> onChange((o.x / size.width).coerceIn(0f, 1f)) } }
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragStart = { dragging = (it.x / size.width).coerceIn(0f, 1f) },
+                        onDragEnd = { dragging = -1f },
+                        onDragCancel = { dragging = -1f },
+                    ) { change, _ ->
+                        val f = (change.position.x / size.width).coerceIn(0f, 1f)
+                        dragging = f
+                        onChange(f)
+                    }
+                },
+        ) {
+            val h = 6.dp.toPx()
+            val top = (size.height - h) / 2f
+            val r = CornerRadius(h / 2f)
+            val thumb = (9f + 2f * grow).dp.toPx()
+            val x = (size.width * shown).coerceIn(thumb, size.width - thumb)
+            drawRoundRect(Color.White.copy(alpha = 0.14f), Offset(0f, top), Size(size.width, h), r)
+            drawRoundRect(accent, Offset(0f, top), Size(x, h), r)
+            drawCircle(Color.Black.copy(alpha = 0.25f), thumb + 1.5.dp.toPx(), Offset(x, size.height / 2f + 1.dp.toPx()))
+            drawCircle(Color.White, thumb, Offset(x, size.height / 2f))
+        }
+    }
+}
+
+@Composable
+private fun Button(
+    text: String,
+    primary: Boolean,
+    modifier: Modifier = Modifier,
+    danger: Boolean = false,
+    accent: Color = Color.White,
+    onClick: () -> Unit,
+) {
+    val bg = when {
+        primary -> accent
+        danger -> Danger.copy(alpha = 0.12f)
+        else -> Color.White.copy(alpha = 0.10f)
+    }
+    val fg = when {
+        primary -> Color(0xFF111317)
+        danger -> Danger
+        else -> Text0
+    }
+    Box(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .then(if (danger) Modifier.border(1.dp, Danger.copy(alpha = 0.25f), RoundedCornerShape(14.dp)) else Modifier)
+            .clickableNoRipple(onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(text, style = TextStyle(fg, 14.sp, FontWeight.SemiBold))
+    }
+}
+
+/**
+ * Adds the `sp_dc` cookie so Canvas can be fetched inside the app. It can't be read from another browser
+ * automatically (it is HttpOnly), so: log in at open.spotify.com anywhere, copy the cookie value, paste it here.
+ */
+@Composable
+private fun SessionBlock(hasSession: Boolean, accent: Color, actions: SheetActions) {
+    var manual by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf("") }
+    var bad by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(vertical = 13.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicText("Spotify session", Modifier.weight(1f), style = TextStyle(Text0, 15.sp, FontWeight.Medium))
+            if (hasSession) {
+                BasicText(
+                    "Saved",
+                    Modifier.clip(CircleShape).background(Color(0xFF4ADE80).copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 3.dp),
+                    style = TextStyle(Color(0xFF4ADE80), 12.sp, FontWeight.SemiBold),
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        BasicText(
+            if (hasSession) "Stored encrypted on this device. Canvas is fetched straight from Spotify, nothing is hosted."
+            else "Log in at open.spotify.com in any browser, copy the sp_dc cookie value (desktop: DevTools, Application, Cookies), then paste it here. Unofficial; may conflict with Spotify's terms.",
+            style = TextStyle(Text2, 12.sp, lineHeight = 17.sp),
+        )
+        if (bad) BasicText("The clipboard doesn't contain an sp_dc value.", Modifier.padding(top = 6.dp), style = TextStyle(Danger, 12.sp))
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (hasSession) {
+                Button("Remove session", primary = false, onClick = actions.onSignOut)
+            } else {
+                Button("Open Spotify", primary = false, onClick = actions.onOpenSpotify)
+                Button("Paste", primary = true, accent = accent, onClick = { bad = !actions.onPasteClipboard() })
+            }
+            Button(if (manual) "Hide" else "Type", primary = false, onClick = { manual = !manual })
+        }
+        AnimatedVisibility(manual, enter = expandVertically(tween(220)) + fadeIn(), exit = shrinkVertically(tween(180)) + fadeOut()) {
+            Column(Modifier.padding(top = 12.dp)) {
+                InputField(text, "sp_dc value", KeyboardType.Password, isError = bad) { text = it; bad = false }
+                Spacer(Modifier.height(8.dp))
+                Button("Save", primary = true, accent = accent, onClick = {
+                    if (actions.onPasteSession(text)) { text = ""; manual = false } else bad = true
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServiceUrl(value: String, onChange: (String) -> Unit) {
+    var open by remember { mutableStateOf(value.isNotBlank()) }
+    var text by remember(value) { mutableStateOf(value) }
+    val valid = text.isBlank() || app.spotwall.cleanCanvasUrl(text) != null
+    val turn by animateFloatAsState(if (open) 180f else 0f, tween(220), label = "chevron")
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().clickableNoRipple { open = !open }.padding(vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                BasicText("Use my own Canvas service", style = TextStyle(Text0, 15.sp, FontWeight.Medium))
+                BasicText("Advanced: a server you host instead of a session", style = TextStyle(Text2, 12.sp))
+            }
+            Box(Modifier.size(24.dp).rotate(turn), contentAlignment = Alignment.Center) {
+                GlyphIcon(Glyph.ChevronDown, 20.dp, { Text1 }, shadow = false)
+            }
+        }
+        AnimatedVisibility(open, enter = expandVertically(tween(220)) + fadeIn(), exit = shrinkVertically(tween(180)) + fadeOut()) {
+            Column(Modifier.padding(bottom = 14.dp)) {
+                InputField(text, "https://your-canvas-service.example.com", KeyboardType.Uri, isError = !valid) {
+                    text = it
+                    if (it.isBlank() || app.spotwall.cleanCanvasUrl(it) != null) onChange(it)
+                }
+                if (!valid) BasicText("Must start with https://", Modifier.padding(top = 6.dp), style = TextStyle(Danger, 12.sp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun InputField(
+    value: String,
+    placeholder: String,
+    keyboard: KeyboardType,
+    isError: Boolean,
+    onChange: (String) -> Unit,
+) {
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        textStyle = TextStyle(Text0, 14.sp),
+        cursorBrush = SolidColor(Text0),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Done),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.Black.copy(alpha = 0.28f))
+            .border(1.dp, if (isError) Danger.copy(alpha = 0.7f) else Line, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        decorationBox = { inner ->
+            if (value.isEmpty()) BasicText(placeholder, style = TextStyle(Text2, 14.sp))
+            inner()
+        },
+    )
+}

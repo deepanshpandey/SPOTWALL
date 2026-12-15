@@ -30,6 +30,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -46,6 +52,9 @@ import kotlin.math.abs
 
 private const val RESUME_FOLLOW_MS = 3_000L
 
+/** Inner horizontal padding per lyric row; callers shift the pane left by the same amount. */
+val GLOW_ROOM = 20.dp
+
 /**
  * Karaoke lyrics. Every row has the same size at all times; only alpha and the draw-phase sweep change.
  * That keeps the layout static, so the list can never jump because a row resized.
@@ -55,6 +64,7 @@ fun LyricsPane(
     lyrics: Lyrics,
     clock: PositionClock,
     fontSize: TextUnit,
+    glow: Color?,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -95,7 +105,7 @@ fun LyricsPane(
             contentPadding = PaddingValues(top = edge, bottom = edge),
         ) {
             if (lyrics.synced) {
-                item(key = "intro") { IntroDots(lyrics.lines.first().startMs, clock, active < 0) }
+                item(key = "intro") { IntroDots(lyrics.lines.first().startMs, clock, active < 0, glow ?: TextPrimary) }
             }
             itemsIndexed(lyrics.lines, key = { i, _ -> i }) { index, line ->
                 val a = active
@@ -107,6 +117,7 @@ fun LyricsPane(
                     distance = if (a < 0) index + 1 else abs(index - a),
                     clock = clock,
                     fontSize = fontSize,
+                    glow = glow,
                     onClick = if (lyrics.synced) ({ onSeek(line.startMs) }) else null,
                 )
             }
@@ -116,7 +127,7 @@ fun LyricsPane(
 
 /** Three dots that fill one by one while waiting for the first line, like Spotify's lyrics view. */
 @Composable
-private fun IntroDots(firstStartMs: Long, clock: PositionClock, visible: Boolean) {
+private fun IntroDots(firstStartMs: Long, clock: PositionClock, visible: Boolean, tint: Color) {
     val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(400), label = "introAlpha")
     Canvas(
         Modifier
@@ -131,7 +142,7 @@ private fun IntroDots(firstStartMs: Long, clock: PositionClock, visible: Boolean
             val lit = ((progress * 3f) - i).coerceIn(0f, 1f)
             val r = radius * (0.7f + 0.3f * lit)
             drawCircle(
-                TextPrimary.copy(alpha = 0.28f + 0.72f * lit),
+                tint.copy(alpha = 0.28f + 0.72f * lit),
                 r,
                 Offset(radius + i * (radius * 2 + gap), size.height / 2f),
             )
@@ -148,12 +159,13 @@ private fun LyricRow(
     distance: Int,
     clock: PositionClock,
     fontSize: TextUnit,
+    glow: Color?,
     onClick: (() -> Unit)?,
 ) {
     val alphaTarget = when {
         isActive -> 1f
         plain -> 0.9f
-        else -> (0.5f - 0.1f * (distance - 1)).coerceAtLeast(0.18f)
+        else -> (0.6f - 0.08f * (distance - 1)).coerceAtLeast(0.3f)
     }
     val alpha by animateFloatAsState(alphaTarget, tween(500, easing = FastOutSlowInEasing), label = "lineAlpha")
 
@@ -180,11 +192,14 @@ private fun LyricRow(
         text = line.text,
         progress = progress,
         fontSize = fontSize,
+        glow = if (isActive) glow else null,
+        active = isActive,
         modifier = Modifier
             .fillMaxWidth()
             .then(click)
             .graphicsLayer { this.alpha = alpha }
-            .padding(vertical = 12.dp),
+            // Horizontal room inside the layer so the glow is not clipped while a line fades.
+            .padding(horizontal = GLOW_ROOM, vertical = 12.dp),
     )
 }
 
@@ -194,41 +209,57 @@ private class LayoutHolder {
 
 /** Dim text with a bright copy revealed left-to-right (line by line when wrapped) as [progress] grows. */
 @Composable
-private fun KaraokeText(text: String, progress: () -> Float, fontSize: TextUnit, modifier: Modifier) {
+private fun KaraokeText(text: String, progress: () -> Float, fontSize: TextUnit, glow: Color?, active: Boolean, modifier: Modifier) {
     val holder = remember { LayoutHolder() }
-    val base = remember(fontSize) { lyricStyle(TextPrimary.copy(alpha = 0.55f), fontSize) }
-    val fill = remember(fontSize) { lyricStyle(TextPrimary, fontSize) }
+    // The halo lives on the unclipped dim layer, so the karaoke sweep never cuts it into a box.
+    val ink = Ink.light
+    val base = remember(fontSize, glow, ink) {
+        lyricStyle(TextPrimary.copy(alpha = 0.62f), fontSize).let {
+            if (glow == null) it else it.copy(shadow = Shadow(glow.copy(alpha = 0.85f), Offset.Zero, blurRadius = 32f))
+        }
+    }
+    val fill = remember(fontSize, ink) { lyricStyle(TextPrimary, fontSize) }
     Box(modifier) {
         BasicText(text, style = base)
         BasicText(
             text,
             style = fill,
             onTextLayout = { holder.result = it },
-            modifier = Modifier.drawWithContent {
-                val p = progress()
-                if (p <= 0f) return@drawWithContent
-                if (p >= 1f) {
+            modifier = (if (active) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen } else Modifier)
+                .drawWithContent {
+                    val p = progress()
+                    if (p <= 0f) return@drawWithContent
                     drawContent()
-                    return@drawWithContent
-                }
-                val layout = holder.result ?: return@drawWithContent
-                val self = this
-                var total = 0f
-                for (i in 0 until layout.lineCount) total += layout.getLineRight(i) - layout.getLineLeft(i)
-                var remaining = total * p
-                for (i in 0 until layout.lineCount) {
-                    val left = layout.getLineLeft(i)
-                    val width = layout.getLineRight(i) - left
-                    val take = remaining.coerceIn(0f, width)
-                    if (take > 0f) {
-                        clipRect(left, layout.getLineTop(i), left + take, layout.getLineBottom(i)) {
-                            self.drawContent()
+                    if (p >= 1f) return@drawWithContent
+                    val layout = holder.result ?: return@drawWithContent
+                    // Reveal left to right (line by line when wrapped) with a soft edge: the bright copy is
+                    // drawn in full, then erased ahead of the sweep by a gradient mask.
+                    var total = 0f
+                    for (i in 0 until layout.lineCount) total += layout.getLineRight(i) - layout.getLineLeft(i)
+                    var remaining = total * p
+                    val feather = fontSize.toPx() * 0.5f
+                    for (i in 0 until layout.lineCount) {
+                        val left = layout.getLineLeft(i)
+                        val width = (layout.getLineRight(i) - left).coerceAtLeast(1f)
+                        val top = layout.getLineTop(i)
+                        val h = layout.getLineBottom(i) - top
+                        if (remaining >= width) {
+                            remaining -= width
+                            continue
                         }
+                        val brush = if (remaining <= 0f) {
+                            SolidColor(Color.Transparent)
+                        } else {
+                            val edge = left - feather + remaining / width * (width + 2 * feather)
+                            Brush.horizontalGradient(
+                                0f to Color.Black, 1f to Color.Transparent,
+                                startX = edge - feather, endX = edge + feather,
+                            )
+                        }
+                        drawRect(brush, Offset(0f, top), Size(size.width, h), blendMode = BlendMode.DstIn)
+                        remaining = 0f
                     }
-                    remaining -= width
-                    if (remaining <= 0f) break
-                }
-            },
+                },
         )
     }
 }
@@ -238,6 +269,7 @@ private fun lyricStyle(color: Color, size: TextUnit) = TextStyle(
     fontSize = size,
     fontWeight = FontWeight.Bold,
     lineHeight = size * 1.22f,
+    letterSpacing = size * -0.03f,
 )
 
 /**

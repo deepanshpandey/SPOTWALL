@@ -14,6 +14,9 @@ data class PlaybackState(
     val shuffle: Boolean = false,
     val repeat: Repeat = Repeat.Off,
     val deviceName: String? = null,
+    val explicit: Boolean = false,
+    /** Null when the active device cannot be volume-controlled through the Web API. */
+    val volumePercent: Int? = null,
 ) {
     val hasTrack: Boolean get() = trackId.isNotEmpty()
 
@@ -68,6 +71,7 @@ data class TrackInfo(
     val artists: String = "",
     val album: String = "",
     val durationMs: Long = 0L,
+    val explicit: Boolean = false,
 )
 
 data class Modes(val isPlaying: Boolean = false, val shuffle: Boolean = false, val repeat: Repeat = Repeat.Off)

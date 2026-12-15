@@ -7,35 +7,45 @@ import org.json.JSONObject
 import java.net.URI
 import java.net.URISyntaxException
 
+/** Outcome of one Canvas lookup, kept distinct so the UI can say *why* there is no video. */
+sealed interface CanvasResult {
+    data class Found(val url: String) : CanvasResult
+    /** The service answered: this track has no Canvas. */
+    data object None : CanvasResult
+    /** The service could not be reached or answered with an error. */
+    data object Unreachable : CanvasResult
+    /** The stored Spotify session no longer works; the user has to sign in again. */
+    data object SessionExpired : CanvasResult
+}
+
 /**
  * Looping Canvas video for a track.
  *
  * Spotify has no public Canvas API. [RemoteCanvasSource] talks to a Canvas service that YOU host
  * (for example Paxsenix0/Spotify-Canvas-API), so the Spotify session cookie lives on your server and
- * never ships inside the APK. Without a configured service the app uses [Disabled] and shows cover art.
+ * never ships inside the APK.
  */
 fun interface CanvasSource {
-    /** An HTTPS video URL, or null when the track has no Canvas or the lookup failed. */
-    suspend fun videoUrl(trackId: String): String?
-
-    companion object {
-        val Disabled = CanvasSource { null }
-    }
+    suspend fun lookup(trackId: String): CanvasResult
 }
 
 class RemoteCanvasSource(baseUrl: String) : CanvasSource {
     private val endpoint = baseUrl.trimEnd('/') + "/api/canvas"
     private val cache = LruCache<String, String>(32)
 
-    override suspend fun videoUrl(trackId: String): String? {
-        if (!TRACK_ID.matches(trackId)) return null
-        cache.get(trackId)?.let { return it.ifEmpty { null } }
+    override suspend fun lookup(trackId: String): CanvasResult {
+        if (!TRACK_ID.matches(trackId)) return CanvasResult.None
+        cache.get(trackId)?.let { return if (it.isEmpty()) CanvasResult.None else CanvasResult.Found(it) }
 
-        val res = Http.request("GET", "$endpoint?trackId=$trackId", HEADERS) ?: return null
+        val res = Http.request("GET", "$endpoint?trackId=$trackId", HEADERS) ?: return CanvasResult.Unreachable
         return when {
-            res.ok -> parse(res.body).also { cache.put(trackId, it.orEmpty()) }
-            res.code == 404 -> null.also { cache.put(trackId, "") }
-            else -> null
+            res.ok -> {
+                val url = parse(res.body)
+                cache.put(trackId, url.orEmpty())
+                if (url == null) CanvasResult.None else CanvasResult.Found(url)
+            }
+            res.code == 404 -> CanvasResult.None.also { cache.put(trackId, "") }
+            else -> CanvasResult.Unreachable
         }
     }
 

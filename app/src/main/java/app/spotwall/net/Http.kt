@@ -10,6 +10,10 @@ class HttpResult(val code: Int, val body: String, val retryAfterSec: Long?) {
     val ok: Boolean get() = code in 200..299
 }
 
+class BytesResult(val code: Int, val body: ByteArray) {
+    val ok: Boolean get() = code in 200..299
+}
+
 /** Minimal HTTPS-only client. No third-party dependency keeps the APK small and startup fast. */
 object Http {
     private const val CONNECT_TIMEOUT_MS = 10_000
@@ -48,6 +52,36 @@ object Http {
             val stream = if (code >= 400) conn.errorStream else conn.inputStream
             val text = stream?.use { String(readLimited(it, MAX_BODY_BYTES), Charsets.UTF_8) }.orEmpty()
             HttpResult(code, text, conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull())
+        } catch (_: java.io.IOException) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Raw-bytes request (protobuf and similar). Null on network failure. */
+    suspend fun requestBytes(
+        method: String,
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        body: ByteArray? = null,
+    ): BytesResult? = withContext(Dispatchers.IO) {
+        require(url.startsWith("https://")) { "HTTPS required" }
+        val conn = URL(url).openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = method
+            conn.connectTimeout = CONNECT_TIMEOUT_MS
+            conn.readTimeout = READ_TIMEOUT_MS
+            conn.instanceFollowRedirects = false
+            headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+            if (body != null) {
+                conn.doOutput = true
+                conn.setFixedLengthStreamingMode(body.size)
+                conn.outputStream.use { it.write(body) }
+            }
+            val code = conn.responseCode
+            val stream = if (code >= 400) conn.errorStream else conn.inputStream
+            BytesResult(code, stream?.use { readLimited(it, MAX_BODY_BYTES) } ?: ByteArray(0))
         } catch (_: java.io.IOException) {
             null
         } finally {

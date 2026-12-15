@@ -30,8 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.spotwall.spotify.QueueItem
 
-private val QueueTitle = TextStyle(color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-private val QueueSub = TextStyle(color = TextMuted, fontSize = 13.sp)
+private val QueueTitle get() = TextStyle(color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+private val QueueSub get() = TextStyle(color = TextMuted, fontSize = 13.sp)
 
 @Composable
 fun QueuePanel(

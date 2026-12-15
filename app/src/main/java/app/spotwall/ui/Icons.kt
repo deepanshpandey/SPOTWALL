@@ -1,6 +1,8 @@
 package app.spotwall.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -18,21 +20,37 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.Dp
 
 enum class Glyph(val filled: Boolean) {
-    Play(true), Pause(true), Next(true), Previous(true),
+    Play(true), Pause(true), Next(true), Previous(true), Quote(true),
     Shuffle(false), Repeat(false), RepeatOne(false), Queue(false), Lyrics(false),
+    Close(false), ChevronDown(false),
 }
 
 /** Vector glyphs drawn on a 24-unit grid. No icon library or image assets are needed. */
 @Composable
-fun GlyphIcon(glyph: Glyph, size: Dp, tint: () -> Color, modifier: Modifier = Modifier) {
+fun GlyphIcon(glyph: Glyph, size: Dp, tint: () -> Color, modifier: Modifier = Modifier, shadow: Boolean = true) {
     val path = remember(glyph) { buildPath(glyph) }
-    Canvas(modifier.size(size)) {
-        val unit = this.size.minDimension / 24f
-        withTransform({ scale(unit, unit, pivot = Offset.Zero) }) {
-            if (glyph.filled) {
-                drawPath(path, tint(), style = Fill)
-            } else {
-                drawPath(path, tint(), style = Stroke(width = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    Box(modifier.size(size)) {
+        if (shadow && SoftShadowSupported && Ink.shadowsOn) {
+            // A blurred silhouette underneath: a real shadow, not an outline.
+            Canvas(Modifier.fillMaxSize().softBlur(size * 0.4f)) {
+                val unit = this.size.minDimension / 24f
+                withTransform({ scale(unit, unit, pivot = Offset.Zero); translate(0f, 1.8f) }) {
+                    drawPath(path, Ink.shadow, style = Fill)
+                    drawPath(path, Ink.shadow, style = Stroke(width = if (glyph.filled) 2.4f else 3.4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
+            }
+        }
+        Canvas(Modifier.fillMaxSize()) {
+            val unit = this.size.minDimension / 24f
+            withTransform({ scale(unit, unit, pivot = Offset.Zero) }) {
+                if (glyph.filled) {
+                    val color = tint()
+                    drawPath(path, color, style = Fill)
+                    // A thin round-joined outline softens every corner, which gives the Apple Music look.
+                    drawPath(path, color, style = Stroke(width = 1.3f, join = StrokeJoin.Round))
+                } else {
+                    drawPath(path, tint(), style = Stroke(width = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
             }
         }
     }
@@ -53,16 +71,33 @@ private fun buildPath(g: Glyph): Path = Path().apply {
             moveTo(7f, 4.5f); lineTo(19.5f, 12f); lineTo(7f, 19.5f); close()
         }
         Glyph.Pause -> {
-            rounded(6f, 4.5f, 10f, 19.5f, 1.2f)
-            rounded(14f, 4.5f, 18f, 19.5f, 1.2f)
+            rounded(6.3f, 4.8f, 10.3f, 19.2f, 1.5f)
+            rounded(13.7f, 4.8f, 17.7f, 19.2f, 1.5f)
         }
+        // Double triangles that touch, like Apple Music's rewind and fast-forward.
         Glyph.Next -> {
-            moveTo(5f, 5f); lineTo(15f, 12f); lineTo(5f, 19f); close()
-            rounded(16.5f, 5f, 19f, 19f, 1f)
+            moveTo(2.6f, 6.4f); lineTo(11f, 12f); lineTo(2.6f, 17.6f); close()
+            moveTo(12.6f, 6.4f); lineTo(21f, 12f); lineTo(12.6f, 17.6f); close()
         }
         Glyph.Previous -> {
-            moveTo(19f, 5f); lineTo(9f, 12f); lineTo(19f, 19f); close()
-            rounded(5f, 5f, 7.5f, 19f, 1f)
+            moveTo(21.4f, 6.4f); lineTo(13f, 12f); lineTo(21.4f, 17.6f); close()
+            moveTo(11.4f, 6.4f); lineTo(3f, 12f); lineTo(11.4f, 17.6f); close()
+        }
+        Glyph.Quote -> {
+            for (x0 in floatArrayOf(3.6f, 13.2f)) {
+                moveTo(x0, 6f); lineTo(x0 + 7f, 6f); lineTo(x0 + 7f, 12.2f)
+                cubicTo(x0 + 7f, 15.4f, x0 + 4.8f, 17.6f, x0 + 1.6f, 18.2f)
+                lineTo(x0 + 1.6f, 16.2f)
+                cubicTo(x0 + 3.2f, 15.6f, x0 + 4.2f, 14.6f, x0 + 4.4f, 13.4f)
+                lineTo(x0, 13.4f); close()
+            }
+        }
+        Glyph.Close -> {
+            moveTo(6.5f, 6.5f); lineTo(17.5f, 17.5f)
+            moveTo(17.5f, 6.5f); lineTo(6.5f, 17.5f)
+        }
+        Glyph.ChevronDown -> {
+            moveTo(6.5f, 9.5f); lineTo(12f, 15f); lineTo(17.5f, 9.5f)
         }
         Glyph.Shuffle -> {
             moveTo(3f, 7f); lineTo(6.5f, 7f); cubicTo(11f, 7f, 12f, 17f, 16.5f, 17f); lineTo(20f, 17f)

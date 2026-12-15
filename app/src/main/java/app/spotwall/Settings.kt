@@ -1,0 +1,80 @@
+package app.spotwall
+
+import android.content.Context
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** User-tweakable options, all reachable from the long-press sheet. */
+data class SettingsState(
+    val canvasEnabled: Boolean = true,
+    /** HTTPS base URL of a Canvas service you host. Empty falls back to CANVAS_API_URL from local.properties. */
+    val canvasUrl: String = "",
+    val glow: Boolean = true,
+    val accentTint: Boolean = true,
+    val keepAwake: Boolean = true,
+    val autoHide: Boolean = true,
+    val shadows: Boolean = true,
+    val lyricsScale: Float = 1f,
+) {
+    companion object {
+        const val SCALE_MIN = 0.7f
+        const val SCALE_MAX = 1.5f
+    }
+}
+
+/** Returns [raw] trimmed if it is a usable HTTPS base URL, otherwise null. */
+fun cleanCanvasUrl(raw: String): String? {
+    val t = raw.trim().trimEnd('/')
+    return t.takeIf { it.startsWith("https://") && it.length > "https://".length && ' ' !in it }
+}
+
+class Settings(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    private val _state = MutableStateFlow(
+        SettingsState(
+            canvasEnabled = prefs.getBoolean(CANVAS, true),
+            canvasUrl = prefs.getString(CANVAS_URL, "").orEmpty(),
+            glow = prefs.getBoolean(GLOW, true),
+            accentTint = prefs.getBoolean(ACCENT, true),
+            keepAwake = prefs.getBoolean(AWAKE, true),
+            autoHide = prefs.getBoolean(AUTOHIDE, true),
+            shadows = prefs.getBoolean(SHADOWS, true),
+            lyricsScale = prefs.getFloat(SCALE, 1f).coerceIn(SettingsState.SCALE_MIN, SettingsState.SCALE_MAX),
+        ),
+    )
+    val state: StateFlow<SettingsState> = _state.asStateFlow()
+
+    fun setCanvasEnabled(v: Boolean) = update({ copy(canvasEnabled = v) }) { putBoolean(CANVAS, v) }
+    fun setCanvasUrl(v: String) = update({ copy(canvasUrl = v.trim()) }) { putString(CANVAS_URL, v.trim()) }
+    fun setGlow(v: Boolean) = update({ copy(glow = v) }) { putBoolean(GLOW, v) }
+    fun setAccentTint(v: Boolean) = update({ copy(accentTint = v) }) { putBoolean(ACCENT, v) }
+    fun setShadows(v: Boolean) = update({ copy(shadows = v) }) { putBoolean(SHADOWS, v) }
+    fun setAutoHide(v: Boolean) = update({ copy(autoHide = v) }) { putBoolean(AUTOHIDE, v) }
+    fun setKeepAwake(v: Boolean) = update({ copy(keepAwake = v) }) { putBoolean(AWAKE, v) }
+    fun setLyricsScale(v: Float) {
+        val s = v.coerceIn(SettingsState.SCALE_MIN, SettingsState.SCALE_MAX)
+        update({ copy(lyricsScale = s) }) { putFloat(SCALE, s) }
+    }
+
+    private inline fun update(
+        change: SettingsState.() -> SettingsState,
+        crossinline write: android.content.SharedPreferences.Editor.() -> Unit,
+    ) {
+        _state.value = _state.value.change()
+        prefs.edit { write() }
+    }
+
+    private companion object {
+        const val CANVAS = "canvas"
+        const val CANVAS_URL = "canvas_url"
+        const val GLOW = "glow"
+        const val ACCENT = "accent"
+        const val AWAKE = "awake"
+        const val AUTOHIDE = "autohide"
+        const val SHADOWS = "shadows"
+        const val SCALE = "lyrics_scale"
+    }
+}

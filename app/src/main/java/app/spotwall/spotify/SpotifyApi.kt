@@ -18,6 +18,9 @@ class SpotifyApi(private val auth: AuthRepository) {
     suspend fun seek(positionMs: Long): Reply =
         call("PUT", "/me/player/seek", "position_ms" to positionMs.coerceAtLeast(0L).toString())
 
+    suspend fun volume(percent: Int): Reply =
+        call("PUT", "/me/player/volume", "volume_percent" to percent.coerceIn(0, 100).toString())
+
     suspend fun shuffle(on: Boolean): Reply = call("PUT", "/me/player/shuffle", "state" to on.toString())
     suspend fun repeat(mode: Repeat): Reply = call("PUT", "/me/player/repeat", "state" to mode.apiValue)
 
@@ -61,6 +64,10 @@ class SpotifyApi(private val auth: AuthRepository) {
                     shuffle = root.optBoolean("shuffle_state"),
                     repeat = Repeat.parse(root.optString("repeat_state")),
                     deviceName = root.optJSONObject("device")?.optString("name"),
+                    explicit = item.optBoolean("explicit"),
+                    volumePercent = root.optJSONObject("device")?.let { d ->
+                        if (d.optBoolean("supports_volume", true) && !d.isNull("volume_percent")) d.optInt("volume_percent") else null
+                    },
                 )
             }
         } catch (_: JSONException) {

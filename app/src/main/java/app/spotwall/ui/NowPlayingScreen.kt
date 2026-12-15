@@ -2,20 +2,18 @@ package app.spotwall.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,13 +22,23 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,14 +47,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.lerp
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -62,9 +82,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.spotwall.AppViewModel
+import app.spotwall.CanvasStatus
 import app.spotwall.LyricsUi
 import app.spotwall.spotify.ConnectionIssue
+import app.spotwall.spotify.Modes
+import app.spotwall.spotify.QueueItem
 import app.spotwall.spotify.TrackInfo
+
+private const val IDLE_MS = 5_000L
+private const val WAKE_GUARD_MS = 600L
 
 private enum class Panel { Lyrics, Queue, None }
 
@@ -76,85 +102,397 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit) {
     val lyrics by vm.lyrics.collectAsStateWithLifecycle()
     val queue by vm.queue.collectAsStateWithLifecycle()
     val issue by vm.issue.collectAsStateWithLifecycle()
+    val canvasUrl by vm.canvasUrl.collectAsStateWithLifecycle()
+    val canvasStatus by vm.canvasStatus.collectAsStateWithLifecycle()
+    val settings by vm.settings.state.collectAsStateWithLifecycle()
+    val volume by vm.volume.collectAsStateWithLifecycle()
 
     val look = remember { LookState(DefaultLook) }
     val clock = remember { PositionClock(vm.playback) }
     LaunchedEffect(clock) { clock.run() }
     LaunchedEffect(cover) { look.animateTo(cover?.look ?: DefaultLook) }
+    // Switch the ink at the midpoint of the background fade so text never sits on the wrong tone for long.
+    val wantLight = cover?.look?.light ?: false
+    LaunchedEffect(wantLight) {
+        if (Ink.light != wantLight) {
+            delay(350)
+            Ink.light = wantLight
+        }
+    }
+    DisposableEffect(Unit) { onDispose { Ink.light = false } }
 
     var panel by remember { mutableStateOf(Panel.Lyrics) }
-    var fullArt by remember { mutableStateOf(false) }
+    var immersive by remember { mutableStateOf(false) }
+    var sheetOpen by remember { mutableStateOf(false) }
+    val hasSession by vm.hasCanvasSession.collectAsStateWithLifecycle()
+    var failedUrl by remember { mutableStateOf<String?>(null) }
+    // No lyrics for this song, or the lyrics panel is hidden: the picture takes the whole screen and the player
+    // stays at the bottom left, as in Velours. (While lyrics are still loading the normal layout stays put.)
+    val noLyrics = panel == Panel.Lyrics && lyrics is LyricsUi.None
+    val fullMedia = immersive || panel == Panel.None || noLyrics
+    val videoUrl = canvasUrl?.takeIf { it != failedUrl }
     LaunchedEffect(panel) { vm.setQueueWanted(panel == Panel.Queue) }
+
+    // Idle: after a few seconds of no touch (while playing) the controls fade away and the title, artist and
+    // seek bar glide down to the bottom edge. Any touch brings everything back.
+    var calm by remember { mutableStateOf(false) }
+    var poke by remember { mutableIntStateOf(0) }
+    LaunchedEffect(poke, modes.isPlaying, sheetOpen, settings.autoHide, track.trackId) {
+        calm = false
+        if (settings.autoHide && modes.isPlaying && !sheetOpen && track.trackId.isNotEmpty()) {
+            delay(IDLE_MS)
+            calm = true
+        }
+    }
+    val calmNow = rememberUpdatedState(calm)
+    // A touch that wakes the screen must not also act on whatever lies under it (e.g. seek via a lyric line).
+    var wokeAt by remember { mutableLongStateOf(0L) }
+    val calmP by animateFloatAsState(
+        if (calm) 1f else 0f,
+        tween(if (calm) 700 else 350, easing = FastOutSlowInEasing),
+        label = "calm",
+    )
+    val calmProgress: () -> Float = { calmP }
+
+    SideEffect { Ink.shadowsOn = settings.shadows }
+    val view = LocalView.current
+    val context = LocalContext.current
+    DisposableEffect(settings.keepAwake) {
+        view.keepScreenOn = settings.keepAwake
+        onDispose { view.keepScreenOn = false }
+    }
 
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    BackHandler(enabled = fullArt) { fullArt = false }
+    BackHandler(enabled = sheetOpen || immersive) { if (sheetOpen) sheetOpen = false else immersive = false }
 
     val windowSize = LocalWindowInfo.current.containerSize
     val landscape = windowSize.width >= windowSize.height
 
+    fun toggle(target: Panel) {
+        panel = if (panel == target) Panel.None else target
+    }
+
+    val statusText = when {
+        canvasStatus == CanvasStatus.Playing && canvasUrl != null && canvasUrl == failedUrl ->
+            "This video could not be played, showing cover art."
+        else -> when (canvasStatus) {
+            CanvasStatus.Off -> "Canvas is off. Cover art is shown."
+            CanvasStatus.NotConfigured -> "Canvas needs a Spotify session. Add your Spotify session below, or set a service URL you host (see CANVAS.md)."
+            CanvasStatus.SessionExpired -> "Your Spotify web session expired. Add a fresh sp_dc below."
+            CanvasStatus.Searching -> "Looking for this track's Canvas..."
+            CanvasStatus.Playing -> "Playing this track's Canvas."
+            CanvasStatus.NoCanvas -> "This track has no Canvas. Showing cover art."
+            CanvasStatus.Unreachable -> "Canvas service unreachable or returned an error. Showing cover art."
+        }
+    }
+
+    val statusColor = when {
+        canvasStatus == CanvasStatus.Playing && canvasUrl != null && canvasUrl == failedUrl -> Color(0xFFF87171)
+        canvasStatus == CanvasStatus.Playing -> Color(0xFF4ADE80)
+        canvasStatus == CanvasStatus.Searching -> Color(0xFFFBBF24)
+        canvasStatus == CanvasStatus.Unreachable || canvasStatus == CanvasStatus.SessionExpired -> Color(0xFFF87171)
+        else -> Color(0xFF9CA3AF)
+    }
+
     Box(
         Modifier
             .fillMaxSize()
-            .drawBehind {
-                drawRect(
-                    Brush.verticalGradient(listOf(look.bg, look.bgDeep)),
-                )
-            }
+            .background(DefaultLook.bgDeep)
             .focusRequester(focus)
             .focusable()
+            .longPress(enabled = !sheetOpen) { sheetOpen = true }
+            .pointerInput(Unit) {
+                // Watches every touch (without consuming) to restart the idle timer.
+                var last = 0L
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (calmNow.value) wokeAt = now
+                        if (calmNow.value || now - last > 400) { last = now; poke++ }
+                    }
+                }
+            }
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (e.key) {
                     Key.Spacebar -> { vm.togglePlay(); true }
-                    Key.L -> { panel = if (panel == Panel.Lyrics) Panel.None else Panel.Lyrics; true }
-                    Key.Q -> { panel = if (panel == Panel.Queue) Panel.None else Panel.Queue; true }
-                    Key.F -> { fullArt = !fullArt; true }
-                    Key.Escape -> if (fullArt) { fullArt = false; true } else false
+                    Key.L -> { toggle(Panel.Lyrics); true }
+                    Key.Q -> { toggle(Panel.Queue); true }
+                    Key.F -> { immersive = !immersive; true }
+                    Key.V -> { vm.settings.setCanvasEnabled(!settings.canvasEnabled); true }
+                    Key.S -> { sheetOpen = !sheetOpen; true }
+                    Key.Escape -> if (sheetOpen) { sheetOpen = false; true } else if (immersive) { immersive = false; true } else false
                     else -> false
                 }
-            }
-            .safeDrawingPadding(),
+            },
     ) {
-        if (!track.trackId.isEmpty()) {
-            if (landscape) {
-                Row(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
-                    Box(Modifier.weight(0.46f).fillMaxHeight()) {
-                        PlayerColumn(vm, track, modes, cover?.image, look, clock, panel, fullArt, onToggleLyrics = { panel = if (panel == Panel.Lyrics) Panel.None else Panel.Lyrics }, onToggleQueue = { panel = if (panel == Panel.Queue) Panel.None else Panel.Queue })
-                    }
-                    if (!fullArt) {
-                        Box(Modifier.weight(0.54f).fillMaxHeight()) {
-                            RightPane(vm, panel, lyrics, queue, clock)
+        MediaBackdrop(cover?.image, videoUrl, modes.isPlaying, look, landscape, fullMedia, settings.accentTint, Ink.light) { failedUrl = videoUrl }
+
+        Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+            if (track.trackId.isEmpty()) {
+                EmptyState(issue, onLogout)
+            } else {
+                val player: @Composable () -> Unit = {
+                    PlayerBlock(vm, track, modes, clock, panel, ::toggle, calmProgress)
+                }
+                val glow = if (settings.glow && !Ink.light) (if (settings.accentTint) look.accent else TextPrimary) else null
+                val seekFromLyrics: (Long) -> Unit = { ms -> if (android.os.SystemClock.uptimeMillis() - wokeAt > WAKE_GUARD_MS) vm.seek(ms) }
+                val right: @Composable () -> Unit = { RightPane(vm, panel, lyrics, queue, clock, settings.lyricsScale, glow, seekFromLyrics) }
+
+                if (landscape) {
+                    Row(
+                        Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 28.dp),
+                        horizontalArrangement = Arrangement.spacedBy(48.dp),
+                    ) {
+                        Box(Modifier.weight(0.42f).fillMaxHeight(), contentAlignment = Alignment.BottomStart) { player() }
+                        // With no right pane the player keeps its compact width at the bottom left.
+                        if (!fullMedia) {
+                            Box(Modifier.weight(0.58f).fillMaxHeight().offset(x = -GLOW_ROOM)) { right() }
+                        } else {
+                            Spacer(Modifier.weight(0.58f))
                         }
                     }
-                }
-            } else {
-                Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
-                    Box(Modifier.weight(if (panel == Panel.None || fullArt) 1f else 0.5f)) {
-                        PlayerColumn(vm, track, modes, cover?.image, look, clock, panel, fullArt, onToggleLyrics = { panel = if (panel == Panel.Lyrics) Panel.None else Panel.Lyrics }, onToggleQueue = { panel = if (panel == Panel.Queue) Panel.None else Panel.Queue })
-                    }
-                    if (panel != Panel.None && !fullArt) {
+                } else {
+                    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp)) {
+                        Box(Modifier.weight(1f).fillMaxWidth().offset(x = -GLOW_ROOM)) { if (!fullMedia) right() }
                         Spacer(Modifier.height(12.dp))
-                        Box(Modifier.weight(0.5f)) { RightPane(vm, panel, lyrics, queue, clock) }
+                        player()
                     }
                 }
             }
-        } else {
-            EmptyState(issue, onLogout)
+        }
+
+        SettingsSheet(
+            visible = sheetOpen,
+            landscape = landscape,
+            settings = settings,
+            canvasStatus = statusText,
+            statusColor = statusColor,
+            volume = volume,
+            hasSession = hasSession,
+            accent = if (settings.accentTint) look.accent else TextPrimary,
+            actions = SheetActions(
+                onCanvas = { vm.settings.setCanvasEnabled(it); failedUrl = null },
+                onCanvasUrl = { vm.settings.setCanvasUrl(it); failedUrl = null },
+                onGlow = vm.settings::setGlow,
+                onAccent = vm.settings::setAccentTint,
+                onAwake = vm.settings::setKeepAwake,
+                onAutoHide = vm.settings::setAutoHide,
+                onShadows = vm.settings::setShadows,
+                onScale = vm.settings::setLyricsScale,
+                onVolume = vm::setVolume,
+                onOpenSpotify = {
+                    try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://open.spotify.com"))) } catch (_: android.content.ActivityNotFoundException) { }
+                },
+                onPasteClipboard = {
+                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    val text = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                    vm.saveCanvasSession(text)
+                },
+                onSignOut = vm::clearCanvasSession,
+                onPasteSession = vm::saveCanvasSession,
+                onLogout = { sheetOpen = false; onLogout() },
+                onClose = { sheetOpen = false },
+            ),
+        )
+
+    }
+}
+
+/**
+ * The picture (cover art or Canvas) sits at the left and dissolves at both sides into tones taken from the
+ * cover's own edges, so art, background and lyrics read as one surface. A veil keeps the lyrics legible and
+ * flips to a light wash for bright covers. With [full] set (no lyrics, or hidden) the picture spreads over the
+ * whole screen instead. Portrait stacks the square cover over the veil.
+ */
+@Composable
+private fun MediaBackdrop(
+    art: ImageBitmap?,
+    videoUrl: String?,
+    playing: Boolean,
+    look: LookState,
+    landscape: Boolean,
+    full: Boolean,
+    tint: Boolean,
+    light: Boolean,
+    onVideoFailed: () -> Unit,
+) {
+    // 0 = square picture blended into the background, 1 = picture over the whole screen.
+    val spreadState = animateFloatAsState(if (full) 1f else 0f, tween(900, easing = FastOutSlowInEasing), label = "spread")
+    Box(
+        Modifier.fillMaxSize().drawBehind {
+            if (landscape) {
+                drawRect(
+                    Brush.horizontalGradient(
+                        0f to look.left,
+                        0.5f to look.right,
+                        1f to lerp(look.right, look.bgDeep, 0.5f),
+                    ),
+                )
+            } else {
+                drawRect(look.bgDeep)
+            }
+        },
+    ) {
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .then(
+                    if (landscape) {
+                        Modifier
+                            .layout { measurable, c ->
+                                val h = c.maxHeight
+                                val w = (h + (c.maxWidth - h) * spreadState.value).toInt()
+                                val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
+                                layout(w, h) { placeable.place(0, 0) }
+                            }
+                            .feather { spreadState.value }
+                    } else {
+                        Modifier.fillMaxWidth()
+                    },
+                ),
+        ) {
+            Crossfade(art, animationSpec = tween(700), label = "backdropArt") { img ->
+                if (img != null) {
+                    Image(
+                        img, null, Modifier.fillMaxSize(),
+                        // Portrait fits the square cover to the width at the top instead of zooming into it.
+                        contentScale = if (landscape || full) ContentScale.Crop else ContentScale.FillWidth,
+                        alignment = if (landscape) Alignment.Center else Alignment.TopCenter,
+                    )
+                }
+            }
+            if (videoUrl != null) CanvasVideo(videoUrl, playing, onVideoFailed, Modifier.fillMaxSize())
+            if (!landscape) {
+                Box(
+                    Modifier.fillMaxSize().drawBehind {
+                        val deep = look.bgDeep
+                        if (full) {
+                            drawRect(Brush.verticalGradient(0.55f to Color.Transparent, 1f to deep.copy(alpha = 0.88f)))
+                        } else {
+                            drawRect(
+                                Brush.verticalGradient(
+                                    0f to deep.copy(alpha = 0.05f),
+                                    // The square cover ends at the screen width; be fully opaque by then.
+                                    (size.width / size.height * 0.65f).coerceIn(0.1f, 0.65f) to deep.copy(alpha = 0.40f),
+                                    (size.width / size.height).coerceIn(0.2f, 1f) to deep,
+                                    1f to deep,
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+        if (landscape) {
+            // Above the picture, full width, so nothing has a visible seam.
+            Box(
+                Modifier.fillMaxSize().drawBehind {
+                    val deep = look.bgDeep
+                    val t = spreadState.value
+                    val blendAmount = 1f - t
+                    // Veil over the lyrics side: keeps text legible where the art is still fading out.
+                    if (blendAmount > 0f) {
+                        drawRect(
+                            Brush.horizontalGradient(
+                                0.30f to Color.Transparent,
+                                0.50f to deep.copy(alpha = (if (light) 0.50f else 0.38f) * blendAmount),
+                                1f to deep.copy(alpha = 0.20f * blendAmount),
+                            ),
+                        )
+                        if (tint) {
+                            drawRect(
+                                Brush.radialGradient(
+                                    0f to look.accent.copy(alpha = (if (light) 0.10f else 0.16f) * blendAmount),
+                                    1f to Color.Transparent,
+                                    center = Offset(size.width * 0.78f, size.height * 0.45f),
+                                    radius = size.maxDimension * 0.5f,
+                                ),
+                            )
+                        }
+                    }
+                    // Behind the title and controls: a low shade, plus a soft pool in the bottom-left corner
+                    // once the picture fills the screen (the player sits on top of it).
+                    drawRect(Brush.verticalGradient(0.45f to Color.Transparent, 1f to deep.copy(alpha = if (light) 0.80f else 0.72f)))
+                    if (t > 0f) {
+                        drawRect(
+                            Brush.radialGradient(
+                                0f to deep.copy(alpha = 0.55f * t),
+                                1f to Color.Transparent,
+                                center = Offset(0f, size.height),
+                                radius = size.width * 0.5f,
+                            ),
+                        )
+                    }
+                },
+            )
         }
     }
 }
+
+/** Fades the content out toward both sides so it dissolves into whatever is behind it; [spread] 1 removes the fade. */
+private fun Modifier.feather(spread: () -> Float): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val keep = spread()
+        if (keep >= 1f) return@drawWithContent
+        // The edges lose their transparency as the picture spreads out.
+        val edge = Color.Black.copy(alpha = keep)
+        drawRect(
+            Brush.horizontalGradient(
+                0f to edge,
+                0.14f to Color.Black,
+                0.58f to Color.Black,
+                1f to edge,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
+/**
+ * Long press anywhere opens quick settings. Watches in the Initial pass so a lyric row's own click handler
+ * cannot swallow the touch, and consumes the rest of the gesture once it fires so the release is not also a tap.
+ */
+private fun Modifier.longPress(enabled: Boolean, onLongPress: () -> Unit): Modifier =
+    if (!enabled) this else pointerInput(onLongPress) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val finished = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
+                        ?: return@withTimeoutOrNull true
+                    if (!change.pressed || (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                        return@withTimeoutOrNull true
+                    }
+                }
+                @Suppress("UNREACHABLE_CODE") true
+            }
+            if (finished == null) {
+                onLongPress()
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
+            }
+        }
+    }
 
 @Composable
 private fun RightPane(
     vm: AppViewModel,
     panel: Panel,
     lyrics: LyricsUi,
-    queue: List<app.spotwall.spotify.QueueItem>,
+    queue: List<QueueItem>,
     clock: PositionClock,
+    scale: Float,
+    glow: Color?,
+    onSeek: (Long) -> Unit,
 ) {
     val widthDp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
-    val fontSize = if (widthDp >= 900.dp) 34.sp else 26.sp
+    val fontSize = (if (widthDp >= 900.dp) 38.sp else 28.sp) * scale
     AnimatedContent(
         targetState = panel,
         transitionSpec = {
@@ -166,7 +504,7 @@ private fun RightPane(
         when (p) {
             Panel.Queue -> QueuePanel(queue, vm::thumbnail, Modifier.fillMaxSize())
             Panel.Lyrics -> when (val l = lyrics) {
-                is LyricsUi.Ready -> LyricsPane(l.lyrics, clock, fontSize, vm::seek, Modifier.fillMaxSize())
+                is LyricsUi.Ready -> LyricsPane(l.lyrics, clock, fontSize, glow, onSeek, Modifier.fillMaxSize())
                 LyricsUi.Loading -> Hint("Loading lyrics")
                 LyricsUi.None -> Hint("No lyrics for this song")
             }
@@ -177,78 +515,110 @@ private fun RightPane(
 
 @Composable
 private fun Hint(text: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        BasicText(text, style = TextStyle(color = TextMuted, fontSize = 18.sp))
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+        BasicText(text, style = TextStyle(color = TextMuted, fontSize = 20.sp, fontWeight = FontWeight.Medium))
     }
 }
 
+/**
+ * Title, artist, progress and controls, stacked at the bottom-left like Spotify's full-screen view.
+ * [calm] runs 0..1; at 1 the controls are gone and the rest has glided down into their place.
+ */
 @Composable
-private fun PlayerColumn(
+private fun PlayerBlock(
     vm: AppViewModel,
     track: TrackInfo,
-    modes: app.spotwall.spotify.Modes,
-    art: androidx.compose.ui.graphics.ImageBitmap?,
-    look: LookState,
+    modes: Modes,
     clock: PositionClock,
     panel: Panel,
-    fullArt: Boolean,
-    onToggleLyrics: () -> Unit,
-    onToggleQueue: () -> Unit,
+    onToggle: (Panel) -> Unit,
+    calm: () -> Float,
 ) {
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Cover(art, look, Modifier.widthIn(max = if (fullArt) 640.dp else 460.dp))
-        }
-        Spacer(Modifier.height(16.dp))
-        AnimatedContent(
-            targetState = track,
-            transitionSpec = { fadeIn(tween(350)) togetherWith fadeOut(tween(200)) },
-            label = "trackInfo",
-        ) { t ->
-            Column {
-                BasicText(
-                    t.title,
-                    style = TextStyle(color = TextPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(2.dp))
-                BasicText(
-                    t.artists,
-                    style = TextStyle(color = TextMuted, fontSize = 16.sp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+    var controlsH by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxWidth().graphicsLayer { translationY = calm() * controlsH }) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            AnimatedContent(
+                targetState = track,
+                transitionSpec = { fadeIn(tween(350)) togetherWith fadeOut(tween(200)) },
+                modifier = Modifier.weight(1f),
+                label = "trackInfo",
+            ) { t ->
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        BasicText(
+                            t.title,
+                            modifier = Modifier.weight(1f, fill = false),
+                            style = TextStyle(
+                                color = TextPrimary, fontSize = 32.sp, fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.6).sp,
+                            ).inkShadow(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (t.explicit) {
+                            Box(
+                                Modifier
+                                    .padding(start = 8.dp, top = 3.dp)
+                                    .size(15.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(TextPrimary.copy(alpha = 0.55f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                BasicText("E", style = TextStyle(Color.Black.copy(alpha = 0.75f), 10.sp, FontWeight.Bold))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    BasicText(
+                        t.artists,
+                        style = TextStyle(color = TextMuted, fontSize = 16.sp).inkShadow(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+            EqBadge(modes.isPlaying, Modifier.padding(start = 12.dp, bottom = 6.dp))
         }
-        Spacer(Modifier.height(10.dp))
-        ProgressBar(clock, track.durationMs, look, vm::seek)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            EqBadge(modes.isPlaying, look, Modifier.padding(end = 8.dp))
+        Spacer(Modifier.height(14.dp))
+        ProgressBar(clock, track.durationMs, vm::seek)
+        Spacer(Modifier.height(4.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .onSizeChanged { controlsH = it.height }
+                .graphicsLayer {
+                    val p = calm()
+                    alpha = 1f - p
+                    translationY = p * 10.dp.toPx()
+                    scaleX = 1f - 0.03f * p
+                    scaleY = scaleX
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f)
+                }
+                .blockTouchesWhile { calm() > 0.5f },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Controls(modes, vm::togglePlay, vm::next, vm::previous, vm::toggleShuffle, vm::cycleRepeat)
             Spacer(Modifier.weight(1f))
-            Controls(modes, look, vm::togglePlay, vm::next, vm::previous, vm::toggleShuffle, vm::cycleRepeat)
-            Spacer(Modifier.weight(1f))
-            IconAction(Glyph.Lyrics, "Lyrics", 22.dp, { if (panel == Panel.Lyrics) look.accent else TextMuted }, onToggleLyrics)
-            IconAction(Glyph.Queue, "Queue", 22.dp, { if (panel == Panel.Queue) look.accent else TextMuted }, onToggleQueue)
+            IconAction(
+                Glyph.Quote, "Lyrics", 22.dp,
+                { if (panel == Panel.Lyrics) TextPrimary else TextMuted },
+                { onToggle(Panel.Lyrics) }, hit = 44.dp, selected = panel == Panel.Lyrics,
+            )
+            IconAction(
+                Glyph.Queue, "Queue", 22.dp,
+                { if (panel == Panel.Queue) TextPrimary else TextMuted },
+                { onToggle(Panel.Queue) }, hit = 44.dp, selected = panel == Panel.Queue,
+            )
         }
     }
 }
 
-@Composable
-private fun Cover(art: androidx.compose.ui.graphics.ImageBitmap?, look: LookState, modifier: Modifier) {
-    AnimatedContent(
-        targetState = art,
-        transitionSpec = { fadeIn(tween(450)) togetherWith fadeOut(tween(450)) },
-        label = "cover",
-        modifier = modifier,
-    ) { img ->
-        Box(
-            Modifier
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(alpha = 0.06f)),
-        ) {
-            if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+/** While hidden, controls must not react: the first touch only wakes the screen up. */
+private fun Modifier.blockTouchesWhile(blocked: () -> Boolean): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (blocked()) event.changes.forEach { it.consume() }
         }
     }
 }

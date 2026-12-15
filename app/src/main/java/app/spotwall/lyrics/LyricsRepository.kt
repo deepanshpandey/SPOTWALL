@@ -21,27 +21,46 @@ class LyricsRepository {
 
         val artist = s.artists.substringBefore(',').trim()
         val seconds = (s.durationMs / 1000L).toInt()
-        val query = "track_name=${Uri.encode(s.title)}&artist_name=${Uri.encode(artist)}"
-
-        val exact = Http.request(
-            "GET",
-            "$BASE/api/get?$query&album_name=${Uri.encode(s.album)}&duration=$seconds",
-            HEADERS,
-        ) ?: return null
 
         var found: Lyrics? = null
         var conclusive = true
-        when (exact.code) {
-            200 -> found = fromJson(exact.body)
-            404 -> {
-                val search = Http.request("GET", "$BASE/api/search?$query", HEADERS) ?: return null
-                if (search.code == 200) found = pickBest(search.body, seconds) else conclusive = false
+        // Streaming titles often carry suffixes LRCLIB does not know ("- Remastered", "(feat. X)"), so retry without them.
+        for (title in listOf(s.title, cleanTitle(s.title)).distinct()) {
+            when (val r = lookup(title, artist, s.album, seconds)) {
+                is Attempt.Hit -> { found = r.lyrics; break }
+                Attempt.Miss -> Unit
+                Attempt.Failed -> { conclusive = false; break }
+                Attempt.Offline -> return null
             }
-            else -> return null
         }
 
         if (found != null) cache.put(s.trackId, found) else if (conclusive) misses.add(s.trackId)
         return found
+    }
+
+    private sealed interface Attempt {
+        class Hit(val lyrics: Lyrics) : Attempt
+        data object Miss : Attempt
+        data object Failed : Attempt
+        data object Offline : Attempt
+    }
+
+    private suspend fun lookup(title: String, artist: String, album: String, seconds: Int): Attempt {
+        val query = "track_name=${Uri.encode(title)}&artist_name=${Uri.encode(artist)}"
+        val exact = Http.request(
+            "GET",
+            "$BASE/api/get?$query&album_name=${Uri.encode(album)}&duration=$seconds",
+            HEADERS,
+        ) ?: return Attempt.Offline
+        return when (exact.code) {
+            200 -> fromJson(exact.body)?.let { Attempt.Hit(it) } ?: Attempt.Miss
+            404 -> {
+                val search = Http.request("GET", "$BASE/api/search?$query", HEADERS) ?: return Attempt.Offline
+                if (search.code != 200) Attempt.Failed
+                else pickBest(search.body, seconds)?.let { Attempt.Hit(it) } ?: Attempt.Miss
+            }
+            else -> Attempt.Failed
+        }
     }
 
     private fun pickBest(body: String, seconds: Int): Lyrics? {
@@ -74,7 +93,15 @@ class LyricsRepository {
     /** org.json returns the string "null" for JSON null, so check explicitly. */
     private fun str(o: JSONObject, key: String): String = if (o.isNull(key)) "" else o.optString(key)
 
-    private companion object {
+    companion object {
+        private val TITLE_NOISE = Regex(
+            """\s*(\((feat|ft|with|from|remaster|live|radio|single|deluxe|bonus)[^)]*\)|\[[^\]]*]|\s-\s.*$)""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** "Song (feat. X) - Remastered 2011" -> "Song". Falls back to the original if nothing would be left. */
+        fun cleanTitle(title: String): String = title.replace(TITLE_NOISE, "").trim().ifEmpty { title }
+
         const val BASE = "https://lrclib.net"
         val HEADERS = mapOf("User-Agent" to "Spotwall/1.0 (Android now-playing display)")
         const val MAX_CANDIDATES = 20

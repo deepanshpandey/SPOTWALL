@@ -7,8 +7,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.spotwall.auth.AuthRepository
 import app.spotwall.auth.Vault
+import app.spotwall.canvas.CanvasResult
 import app.spotwall.canvas.CanvasSource
 import app.spotwall.canvas.RemoteCanvasSource
+import app.spotwall.canvas.SessionCanvasSource
+import app.spotwall.canvas.WebToken
 import app.spotwall.lyrics.Lyrics
 import app.spotwall.lyrics.LyricsRepository
 import app.spotwall.spotify.ConnectionIssue
@@ -23,6 +26,7 @@ import app.spotwall.spotify.TrackInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -37,16 +41,23 @@ sealed interface LyricsUi {
     class Ready(val lyrics: Lyrics) : LyricsUi
 }
 
+/** Why the background shows a video, or why it does not. Surfaced in the settings sheet. */
+enum class CanvasStatus { Off, NotConfigured, Searching, Playing, NoCanvas, Unreachable, SessionExpired }
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val auth = AuthRepository(Vault(app))
+    private val vault = Vault(app)
+    private val auth = AuthRepository(vault)
     private val player = PlayerRepository(SpotifyApi(auth), viewModelScope)
     private val lyricsRepo = LyricsRepository()
     private val coverRepo = CoverRepository()
 
-    /** Enabled by CANVAS_API_URL in local.properties (must be https); see [CanvasSource]. */
-    private val canvasSource: CanvasSource =
-        BuildConfig.CANVAS_API_URL.takeIf { it.startsWith("https://") }?.let(::RemoteCanvasSource) ?: CanvasSource.Disabled
+    val settings = Settings(app)
+
+    /** The service URL typed in settings wins over CANVAS_API_URL from local.properties. Both must be https. */
+    private val canvasEndpoint: Flow<String?> = settings.state
+        .map { cleanCanvasUrl(it.canvasUrl) ?: cleanCanvasUrl(BuildConfig.CANVAS_API_URL) }
+        .distinctUntilChanged()
 
     val loggedIn: StateFlow<Boolean> = auth.loggedIn
     val isConfigured: Boolean get() = auth.isConfigured
@@ -54,7 +65,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val issue: StateFlow<ConnectionIssue> = player.issue
 
     val track: StateFlow<TrackInfo> = player.state
-        .map { TrackInfo(it.trackId, it.title, it.artists, it.album, it.durationMs) }
+        .map { TrackInfo(it.trackId, it.title, it.artists, it.album, it.durationMs, it.explicit) }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, TrackInfo())
 
@@ -62,6 +73,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         .map { Modes(it.isPlaying, it.shuffle, it.repeat) }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, Modes())
+    /** Active device volume 0..100, or null when that device cannot be controlled remotely. */
+    val volume: StateFlow<Int?> = player.state
+        .map { it.volumePercent }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val queue: StateFlow<List<QueueItem>> = player.queue
 
     private val _lyrics = MutableStateFlow<LyricsUi>(LyricsUi.None)
@@ -72,6 +88,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _canvas = MutableStateFlow<String?>(null)
     val canvasUrl: StateFlow<String?> = _canvas.asStateFlow()
+
+    /** True when a Spotify web session (sp_dc) is stored for fetching Canvas inside the app. */
+    private val _hasSession = MutableStateFlow(vault.get(KEY_SP_DC) != null)
+    val hasCanvasSession: StateFlow<Boolean> = _hasSession.asStateFlow()
+    private val sessionVersion = MutableStateFlow(0)
+
+    private val _canvasStatus = MutableStateFlow(CanvasStatus.NotConfigured)
+    val canvasStatus: StateFlow<CanvasStatus> = _canvasStatus.asStateFlow()
 
     private val _loginFailed = MutableStateFlow(false)
     val loginFailed: StateFlow<Boolean> = _loginFailed.asStateFlow()
@@ -97,16 +121,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            track.map { it.trackId }.distinctUntilChanged().collectLatest { id ->
-                _canvas.value = null
-                if (id.isNotEmpty()) _canvas.value = canvasSource.videoUrl(id)
+            // Rebuilt whenever the toggle, the session, or the service URL changes; a new track restarts the lookup.
+            // Order of preference: the signed-in session (no hosting needed), then a service URL you host.
+            combine(
+                canvasEndpoint,
+                settings.state.map { it.canvasEnabled }.distinctUntilChanged(),
+                sessionVersion,
+            ) { url, on, _ ->
+                val source: CanvasSource? = when {
+                    !on -> null
+                    vault.get(KEY_SP_DC) != null -> SessionCanvasSource { vault.get(KEY_SP_DC) }
+                    url != null -> RemoteCanvasSource(url)
+                    else -> null
+                }
+                source to on
             }
+                .collectLatest { (source, on) ->
+                    track.map { it.trackId }.distinctUntilChanged().collectLatest { id ->
+                        _canvas.value = null
+                        when {
+                            !on -> _canvasStatus.value = CanvasStatus.Off
+                            source == null -> _canvasStatus.value = CanvasStatus.NotConfigured
+                            id.isEmpty() -> Unit
+                            else -> {
+                                _canvasStatus.value = CanvasStatus.Searching
+                                when (val r = source.lookup(id)) {
+                                    is CanvasResult.Found -> { _canvas.value = r.url; _canvasStatus.value = CanvasStatus.Playing }
+                                    CanvasResult.None -> _canvasStatus.value = CanvasStatus.NoCanvas
+                                    CanvasResult.Unreachable -> _canvasStatus.value = CanvasStatus.Unreachable
+                                    CanvasResult.SessionExpired -> _canvasStatus.value = CanvasStatus.SessionExpired
+                                }
+                            }
+                        }
+                    }
+                }
         }
         viewModelScope.launch {
             player.state.map { it.coverUrl }.distinctUntilChanged().collectLatest { url ->
                 if (url == null) _cover.value = null else coverRepo.cover(url)?.let { _cover.value = it }
             }
         }
+    }
+
+    /** Stores the sp_dc cookie (bare value or pasted cookie text). Returns false if it does not look valid. */
+    fun saveCanvasSession(raw: String): Boolean {
+        val value = WebToken.extractSpDc(raw) ?: return false
+        vault.put(KEY_SP_DC, value)
+        _hasSession.value = true
+        sessionVersion.value++
+        return true
+    }
+
+    fun clearCanvasSession() {
+        vault.put(KEY_SP_DC, null)
+        _hasSession.value = false
+        sessionVersion.value++
     }
 
     fun setActive(value: Boolean) {
@@ -130,9 +199,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun next() = player.next()
     fun previous() = player.previous()
     fun seek(ms: Long) = player.seek(ms)
+    fun setVolume(percent: Int) = player.setVolume(percent)
     fun toggleShuffle() = player.toggleShuffle()
     fun cycleRepeat() = player.cycleRepeat()
     fun setQueueWanted(wanted: Boolean) = player.setQueueWanted(wanted)
 
     suspend fun thumbnail(url: String): ImageBitmap? = coverRepo.thumbnail(url)
+
+    private companion object {
+        const val KEY_SP_DC = "sp_dc"
+    }
 }

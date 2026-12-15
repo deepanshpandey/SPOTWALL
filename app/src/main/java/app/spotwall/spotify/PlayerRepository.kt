@@ -75,6 +75,19 @@ class PlayerRepository(private val api: SpotifyApi, private val scope: Coroutine
         command { api.seek(target) }
     }
 
+    private var volumeJob: Job? = null
+
+    /** Debounced: dragging a slider fires many values, only the last one reaches Spotify. */
+    fun setVolume(percent: Int) {
+        val v = percent.coerceIn(0, 100)
+        _state.value = _state.value.let { if (it.volumePercent == null) it else it.copy(volumePercent = v) }
+        volumeJob?.cancel()
+        volumeJob = scope.launch {
+            delay(VOLUME_DEBOUNCE_MS)
+            api.volume(v)
+        }
+    }
+
     fun toggleShuffle() {
         val on = !_state.value.shuffle
         _state.value = _state.value.copy(shuffle = on)
@@ -168,6 +181,7 @@ class PlayerRepository(private val api: SpotifyApi, private val scope: Coroutine
         const val IDLE_MS = 6_000L
         const val OFFLINE_MS = 5_000L
         const val RESYNC_DELAY_MS = 700L
+        const val VOLUME_DEBOUNCE_MS = 250L
         const val DEFAULT_RETRY_SEC = 5L
         const val MAX_RETRY_SEC = 3_600L
     }
