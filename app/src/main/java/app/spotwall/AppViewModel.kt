@@ -17,7 +17,12 @@ import app.spotwall.fonts.GoogleFonts
 import app.spotwall.ui.Fonts
 import app.spotwall.canvas.SessionCanvasSource
 import app.spotwall.canvas.WebToken
+import app.spotwall.cleanLyricsUrl
 import app.spotwall.lyrics.Lyrics
+import app.spotwall.lyrics.LyricsChoice
+import app.spotwall.lyrics.RemoteLyricsSource
+import app.spotwall.lyrics.SessionLyricsSource
+import app.spotwall.lyrics.chooseLyrics
 import app.spotwall.lyrics.LyricsRepository
 import app.spotwall.spotify.ConnectionIssue
 import app.spotwall.spotify.Cover
@@ -127,15 +132,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            player.state.map { it.trackId }.distinctUntilChanged().collectLatest { id ->
-                if (id.isEmpty()) {
-                    _lyrics.value = LyricsUi.None
-                } else {
-                    _lyrics.value = LyricsUi.Loading
-                    val found = lyricsRepo.load(player.state.value)
-                    _lyrics.value = if (found != null) LyricsUi.Ready(found) else LyricsUi.None
+            // Which Spotify-lyrics source to try first (if any); changing it reloads the current song's lyrics.
+            val lyricsSource = combine(
+                settings.state.map { Triple(it.spotifyLyrics, it.lyricsUseService, cleanLyricsUrl(it.lyricsUrl)) }.distinctUntilChanged(),
+                sessionVersion,
+            ) { (on, useService, url), _ ->
+                when (val c = chooseLyrics(on, useService, vault.get(KEY_SP_DC) != null, url)) {
+                    LyricsChoice.Session -> SessionLyricsSource { vault.get(KEY_SP_DC) }
+                    is LyricsChoice.Service -> RemoteLyricsSource(c.baseUrl)
+                    LyricsChoice.Off -> null
                 }
             }
+            combine(player.state.map { it.trackId }.distinctUntilChanged(), lyricsSource) { id, src -> id to src }
+                .collectLatest { (id, src) ->
+                    if (id.isEmpty()) {
+                        _lyrics.value = LyricsUi.None
+                    } else {
+                        _lyrics.value = LyricsUi.Loading
+                        val found = lyricsRepo.load(player.state.value, src)
+                        _lyrics.value = if (found != null) LyricsUi.Ready(found) else LyricsUi.None
+                    }
+                }
         }
         viewModelScope.launch {
             // Rebuilt whenever the toggle, the picked source, the session, or the service URL changes; a new track

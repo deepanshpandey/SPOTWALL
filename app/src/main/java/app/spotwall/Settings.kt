@@ -22,6 +22,12 @@ data class SettingsState(
     val canvasYOffset: Float = 0f,
     /** Draw a legibility veil over the lyrics pane when full-screen canvas is on in landscape. */
     val canvasLyricsShadow: Boolean = true,
+    /** Fetch Spotify's own synced lyrics first (LRCLIB stays the fallback). Off by default; unofficial. */
+    val spotifyLyrics: Boolean = false,
+    /** Which Spotify-lyrics source is active: a service you host (true) or the saved Spotify session (false). */
+    val lyricsUseService: Boolean = false,
+    /** HTTPS base URL of a lyrics service you host (see LYRICS.md). */
+    val lyricsUrl: String = "",
     /** Show the whole album cover as a clean card (no crop, no fade, no video), like a regular music player. */
     val artUncropped: Boolean = false,
     val glow: Boolean = true,
@@ -45,9 +51,14 @@ data class SettingsState(
 }
 
 /** Returns [raw] trimmed if it is a usable HTTPS base URL, otherwise null. */
-fun cleanCanvasUrl(raw: String): String? {
-    // Accept the full endpoint too ("https://host/api/canvas"); the app adds that path itself.
-    val t = raw.trim().trimEnd('/').removeSuffix("/api/canvas").trimEnd('/')
+fun cleanCanvasUrl(raw: String): String? = cleanServiceUrl(raw, "/api/canvas")
+
+/** Same for a lyrics service; the full "https://host/api/lyrics" is accepted too. */
+fun cleanLyricsUrl(raw: String): String? = cleanServiceUrl(raw, "/api/lyrics")
+
+// Accept the full endpoint too; the app adds that path itself.
+private fun cleanServiceUrl(raw: String, endpoint: String): String? {
+    val t = raw.trim().trimEnd('/').removeSuffix(endpoint).trimEnd('/')
     return t.takeIf { it.startsWith("https://") && it.length > "https://".length && ' ' !in it }
 }
 
@@ -63,6 +74,9 @@ class Settings(context: Context) {
             canvasFullscreen = prefs.getBoolean(CANVAS_FULLSCREEN, false),
             canvasYOffset = prefs.getFloat(CANVAS_Y_OFFSET, 0f).coerceIn(-1f, 1f),
             canvasLyricsShadow = prefs.getBoolean(CANVAS_LYRICS_SHADOW, true),
+            spotifyLyrics = prefs.getBoolean(SPOTIFY_LYRICS, false),
+            lyricsUseService = prefs.getBoolean(LYRICS_USE_SERVICE, false),
+            lyricsUrl = prefs.getString(LYRICS_URL, "").orEmpty(),
             artUncropped = prefs.getBoolean(ART_UNCROPPED, false),
             glow = prefs.getBoolean(GLOW, true),
             accentTint = prefs.getBoolean(ACCENT, true),
@@ -87,6 +101,9 @@ class Settings(context: Context) {
         update({ copy(canvasYOffset = c) }) { putFloat(CANVAS_Y_OFFSET, c) }
     }
     fun setCanvasLyricsShadow(v: Boolean) = update({ copy(canvasLyricsShadow = v) }) { putBoolean(CANVAS_LYRICS_SHADOW, v) }
+    fun setSpotifyLyrics(v: Boolean) = update({ copy(spotifyLyrics = v) }) { putBoolean(SPOTIFY_LYRICS, v) }
+    fun setLyricsUseService(v: Boolean) = update({ copy(lyricsUseService = v) }) { putBoolean(LYRICS_USE_SERVICE, v) }
+    fun setLyricsUrl(v: String) = update({ copy(lyricsUrl = v.trim()) }) { putString(LYRICS_URL, v.trim()) }
     fun setArtUncropped(v: Boolean) = update({ copy(artUncropped = v) }) { putBoolean(ART_UNCROPPED, v) }
     fun setGlow(v: Boolean) = update({ copy(glow = v) }) { putBoolean(GLOW, v) }
     fun setAccentTint(v: Boolean) = update({ copy(accentTint = v) }) { putBoolean(ACCENT, v) }
@@ -118,6 +135,9 @@ class Settings(context: Context) {
         const val CANVAS_Y_OFFSET = "canvas_y_offset"
         const val CANVAS_LYRICS_SHADOW = "canvas_lyrics_shadow"
         const val ART_UNCROPPED = "art_uncropped"
+        const val SPOTIFY_LYRICS = "spotify_lyrics"
+        const val LYRICS_USE_SERVICE = "lyrics_use_service"
+        const val LYRICS_URL = "lyrics_url"
         const val GLOW = "glow"
         const val ACCENT = "accent"
         const val AWAKE = "awake"

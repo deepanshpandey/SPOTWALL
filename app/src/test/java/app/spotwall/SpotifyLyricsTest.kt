@@ -1,0 +1,71 @@
+package app.spotwall
+
+import app.spotwall.lyrics.LyricsChoice
+import app.spotwall.lyrics.SpotifyLyricsJson
+import app.spotwall.lyrics.chooseLyrics
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SpotifyLyricsTest {
+    @Test
+    fun parsesSpotifysOwnResponse() {
+        val body = """{"lyrics":{"syncType":"LINE_SYNCED","lines":[
+            {"startTimeMs":"1500","words":"First line","syllables":[],"endTimeMs":"0"},
+            {"startTimeMs":"6000","words":"Second line","syllables":[],"endTimeMs":"0"}]}}"""
+        val l = SpotifyLyricsJson.parse(body)!!
+        assertTrue(l.synced)
+        assertEquals(listOf("First line", "Second line"), l.lines.map { it.text })
+        assertEquals(listOf(1500L, 6000L), l.lines.map { it.startMs })
+    }
+
+    @Test
+    fun parsesTheServiceResponseWithTimeTags() {
+        val body = """{"syncType":"LINE_SYNCED","lines":[
+            {"timeTag":"00:00.48","words":"You're glowing"},{"timeTag":"01:02.50","words":"You can't help but shine"}]}"""
+        val l = SpotifyLyricsJson.parse(body)!!
+        assertEquals(listOf(480L, 62_500L), l.lines.map { it.startMs })
+    }
+
+    @Test
+    fun dropsInstrumentalMarkersAndBlankLines() {
+        val body = """{"syncType":"LINE_SYNCED","lines":[
+            {"startTimeMs":"0","words":"♪"},{"startTimeMs":"1000","words":"  "},
+            {"startTimeMs":"2000","words":"Real line"},{"startTimeMs":"9000","words":"♪ ♪"}]}"""
+        assertEquals(listOf("Real line"), SpotifyLyricsJson.parse(body)!!.lines.map { it.text })
+    }
+
+    @Test
+    fun unsyncedLyricsStayPlain() {
+        val body = """{"lyrics":{"syncType":"UNSYNCED","lines":[
+            {"startTimeMs":"0","words":"One"},{"startTimeMs":"0","words":"Two"}]}}"""
+        val l = SpotifyLyricsJson.parse(body)!!
+        assertFalse(l.synced)
+        assertEquals(listOf("One", "Two"), l.lines.map { it.text })
+    }
+
+    @Test
+    fun rejectsGarbageAndEmptyLyrics() {
+        assertNull(SpotifyLyricsJson.parse("not json"))
+        assertNull(SpotifyLyricsJson.parse("""{"error":"Lyrics for this track not available on spotify!"}"""))
+        assertNull(SpotifyLyricsJson.parse("""{"syncType":"LINE_SYNCED","lines":[]}"""))
+    }
+
+    @Test
+    fun sourceChoiceNeverFallsBackToTheOtherOne() {
+        assertEquals(LyricsChoice.Off, chooseLyrics(enabled = false, useService = false, hasSession = true, serviceUrl = "https://x.y"))
+        assertEquals(LyricsChoice.Session, chooseLyrics(true, useService = false, hasSession = true, serviceUrl = "https://x.y"))
+        assertEquals(LyricsChoice.Service("https://x.y"), chooseLyrics(true, useService = true, hasSession = true, serviceUrl = "https://x.y"))
+        assertEquals(LyricsChoice.Off, chooseLyrics(true, useService = false, hasSession = false, serviceUrl = "https://x.y"))
+        assertEquals(LyricsChoice.Off, chooseLyrics(true, useService = true, hasSession = true, serviceUrl = null))
+    }
+
+    @Test
+    fun lyricsUrlAcceptsTheFullEndpoint() {
+        assertEquals("https://host.example", cleanLyricsUrl("https://host.example/api/lyrics/"))
+        assertEquals("https://host.example", cleanLyricsUrl(" https://host.example "))
+        assertNull(cleanLyricsUrl("http://host.example"))
+    }
+}

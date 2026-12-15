@@ -50,7 +50,12 @@ object LrcParser {
             for (t in stamps) entries += t to text
             if (entries.size >= MAX_LINES) break
         }
-        entries.sortBy { it.first }
+        return fromEntries(entries)
+    }
+
+    /** Sorts (start ms, text) pairs and gives each line a karaoke sweep that ends before the next one starts. */
+    fun fromEntries(raw: List<Pair<Long, String>>): List<LyricLine> {
+        val entries = raw.sortedBy { it.first }
         return entries.mapIndexed { i, (start, text) ->
             val gap = if (i + 1 < entries.size) entries[i + 1].first - start else Long.MAX_VALUE
             val natural = maxOf(MIN_SWEEP_MS, text.length * MS_PER_CHAR)

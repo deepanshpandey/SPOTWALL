@@ -14,10 +14,20 @@ class LyricsRepository {
     private val cache = LruCache<String, Lyrics>(16)
     private val misses = HashSet<String>()
 
-    /** Null when nothing was found or the lookup could not complete. */
-    suspend fun load(s: PlaybackState): Lyrics? {
-        cache.get(s.trackId)?.let { return it }
-        if (s.trackId in misses) return null
+    /**
+     * Null when nothing was found or the lookup could not complete. With [spotify] set, Spotify's own lyrics are tried
+     * first and LRCLIB is the fallback, so a song Spotify lacks (or an unreachable service) still gets lyrics.
+     */
+    suspend fun load(s: PlaybackState, spotify: SpotifyLyricsSource? = null): Lyrics? {
+        // Separate cache entries per source, so switching the setting never shows the other source's result.
+        val key = (if (spotify != null) "s:" else "l:") + s.trackId
+        cache.get(key)?.let { return it }
+        if (key in misses) return null
+
+        if (spotify != null) {
+            val r = spotify.lookup(s.trackId)
+            if (r is SpotifyLyricsResult.Found) { cache.put(key, r.lyrics); return r.lyrics }
+        }
 
         val artist = s.artists.substringBefore(',').trim()
         val seconds = (s.durationMs / 1000L).toInt()
@@ -34,7 +44,7 @@ class LyricsRepository {
             }
         }
 
-        if (found != null) cache.put(s.trackId, found) else if (conclusive) misses.add(s.trackId)
+        if (found != null) cache.put(key, found) else if (conclusive) misses.add(key)
         return found
     }
 

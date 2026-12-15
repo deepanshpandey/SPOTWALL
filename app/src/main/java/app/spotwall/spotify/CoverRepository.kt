@@ -62,9 +62,11 @@ class CoverRepository {
      */
     private fun lookFrom(bitmap: Bitmap): Pair<Look, Look?> {
         val palette = Palette.from(bitmap).maximumColorCount(16).resizeBitmapArea(96 * 96).generate()
-        val swatch = palette.vibrantSwatch
-            ?: palette.lightVibrantSwatch
+        // Velours takes the cover's dominant colour. A vivid swatch only wins when it covers a real share of the
+        // cover, so a small coloured logo on a black-and-white cover does not tint the whole screen.
+        val swatch = (palette.vibrantSwatch ?: palette.lightVibrantSwatch)?.takeIf { palette.shareOf(it) >= VIVID_MIN_SHARE }
             ?: palette.dominantSwatch
+            ?: palette.vibrantSwatch
             ?: palette.mutedSwatch
             ?: return DefaultLook to null
         val (_, chroma, hue) = Oklch.fromArgb(swatch.rgb)
@@ -77,7 +79,7 @@ class CoverRepository {
 
         val light = overallL >= LIGHT_COVER_L
         fun argb(l: Float, c: Float, h: Float) = androidx.compose.ui.graphics.Color(Oklch.toArgb(l, c, h))
-        val accentChroma = if (chroma < 0.03f) chroma else chroma.coerceIn(0.06f, 0.17f)
+        val accentChroma = if (chroma < 0.03f) chroma else chroma.coerceIn(0.06f, ACCENT_MAX_CHROMA)
 
         if (light) {
             val lightLook = Look(
@@ -107,10 +109,11 @@ class CoverRepository {
      * a hue borrow the dark swatch's.
      */
     private fun darkAlternativeFor(palette: Palette, fallbackRgb: Int, leftLch: FloatArray, rightLch: FloatArray): Look {
-        val dark = palette.darkVibrantSwatch?.rgb ?: palette.darkMutedSwatch?.rgb ?: fallbackRgb
+        val dark = palette.darkVibrantSwatch?.takeIf { palette.shareOf(it) >= VIVID_MIN_SHARE }?.rgb
+            ?: palette.darkMutedSwatch?.rgb ?: fallbackRgb
         val (_, dChroma, dHue) = Oklch.fromArgb(dark)
         fun argb(l: Float, c: Float, h: Float) = androidx.compose.ui.graphics.Color(Oklch.toArgb(l, c, h))
-        val accentChroma = if (dChroma < 0.03f) dChroma else dChroma.coerceIn(0.08f, 0.17f)
+        val accentChroma = if (dChroma < 0.03f) dChroma else dChroma.coerceIn(0.08f, ACCENT_MAX_CHROMA)
         fun hueOf(lch: FloatArray) = if (lch[1] >= 0.025f) lch[2] else dHue
         fun chromaOf(lch: FloatArray) = if (lch[1] >= 0.025f) lch[1] else dChroma
         return Look(
@@ -120,6 +123,12 @@ class CoverRepository {
             left = argb(0.30f, (chromaOf(leftLch) * 1.5f).coerceIn(0.04f, 0.12f), hueOf(leftLch)),
             right = argb(0.20f, (chromaOf(rightLch) * 1.3f).coerceIn(0.03f, 0.10f), hueOf(rightLch)),
         )
+    }
+
+    /** Fraction of the cover's sampled pixels that fall in [swatch]. */
+    private fun Palette.shareOf(swatch: Palette.Swatch): Float {
+        val total = swatches.sumOf { it.population }
+        return if (total == 0) 0f else swatch.population.toFloat() / total
     }
 
     /** Mean color of columns [from, to) of a small grid bitmap. */
@@ -138,5 +147,9 @@ class CoverRepository {
         const val EDGE_COLS = 2
         /** Covers brighter than this (OKLab L) get the light, dark-ink theme. */
         const val LIGHT_COVER_L = 0.76f
+        /** A vivid swatch must cover at least this share of the cover to set the accent (else the dominant one does). */
+        const val VIVID_MIN_SHARE = 0.12f
+        /** Velours caps the accent's chroma at 0.13 in OKLCH. */
+        const val ACCENT_MAX_CHROMA = 0.13f
     }
 }

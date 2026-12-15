@@ -48,6 +48,7 @@ It also works in portrait:
 - **Accent from the album art.** Colours are picked with Android Palette and re-expressed in OKLCH, so text stays readable on any cover.
 - **Light and dark themes that follow the picture.** Bright covers switch the whole screen to dark ink on a light wash. Prefer it always dark? The **Always dark theme** setting keeps light covers dark and picks the accent from the cover's darker colours instead.
 - **Synced lyrics** from [LRCLIB](https://lrclib.net). The current line fills with a soft-edged karaoke sweep, and a glow follows the sweep word by word (the word being sung and the next one light up). Tap a line to seek, scroll to browse; auto-follow resumes after 3 seconds. Titles like `Song (feat. X) - Remastered` are retried without the suffix.
+- **Spotify's own lyrics (optional).** An *Advanced lyrics* toggle fetches the lyrics the official app shows, from your session or a service you host, with LRCLIB as the fallback. See **[LYRICS.md](LYRICS.md)**.
 - **Canvas looping video.** When a song has none, the cover art takes its place.
 - **Portrait keeps the cover clear.** The cover sits at the top and the lyrics start just below it, fading in.
 - **Uncropped album art.** An optional setting that shows the whole cover as a clean rounded card (no crop, no fade), like a regular music player, in portrait and landscape. The Canvas video is not used while it is on.
@@ -140,6 +141,10 @@ Spotify has no public Canvas API, so this feature is **unofficial and optional**
 
 Treat `sp_dc` like a password, and keep this feature to personal use: it may conflict with Spotify's terms. Everything else in the app uses only the official Web API.
 
+## Alternate lyrics
+
+Lyrics come from LRCLIB by default. Settings → **Advanced lyrics** can also use Spotify's own synced lyrics, again unofficial and optional, from your session cookie or from a service you host. The steps, the trade-offs and a community-hosted instance are in **[LYRICS.md](LYRICS.md)**.
+
 ## How it works
 
 ```
@@ -149,7 +154,7 @@ app/src/main/java/app/spotwall/
 ├── Settings.kt            persisted options
 ├── auth/                  PKCE login, Keystore-backed Vault
 ├── spotify/               Web API client, playback polling, cover + palette
-├── lyrics/                LRCLIB client and LRC parser
+├── lyrics/                LRCLIB client, LRC parser, optional Spotify-lyrics sources
 ├── canvas/                Canvas sources: own session (TOTP + protobuf) or hosted service
 ├── net/                   small HTTPS-only HTTP client
 └── ui/                    Compose UI: now playing, lyrics, controls, settings, theme
@@ -195,6 +200,7 @@ Spotwall exists because of other people's work. Thank you to:
 
 **Lyrics**
 
+- **[Paxsenix0/Spotify-Lyrics-API](https://github.com/Paxsenix0/Spotify-Lyrics-API)**: the reference for Spotify's `color-lyrics` endpoint and the response format, and the service to host if you prefer not to use your session in the app. It credits [akashrchandran/spotify-lyrics-api](https://github.com/akashrchandran/spotify-lyrics-api).
 - **[LRCLIB](https://lrclib.net)** ([docs](https://lrclib.net/docs)): the free, open synced-lyrics database and API, with no key required.
 - **[LRCGET](https://github.com/tranxuanthang/lrcget)** by tranxuanthang, the open-source desktop client for LRCLIB.
 

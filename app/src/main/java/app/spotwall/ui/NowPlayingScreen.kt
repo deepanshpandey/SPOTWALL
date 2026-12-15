@@ -70,6 +70,13 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.lerp
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -116,17 +123,6 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
     val look = remember { LookState(DefaultLook) }
     val clock = remember { PositionClock(vm.playback) }
     LaunchedEffect(clock) { clock.run() }
-    // A light cover can be kept dark: same cover, dark theme, accent from its darker colours.
-    val coverLook = if (settings.forceDark) cover?.darkAlternative ?: cover?.look else cover?.look
-    // Switch the ink at the midpoint of the background fade so text never sits on the wrong tone for long.
-    val wantLight = coverLook?.light ?: false
-    LaunchedEffect(wantLight) {
-        if (Ink.light != wantLight) {
-            delay(350)
-            Ink.light = wantLight
-        }
-    }
-    DisposableEffect(Unit) { onDispose { Ink.light = false } }
 
     var panel by remember { mutableStateOf(Panel.Lyrics) }
     var immersive by remember { mutableStateOf(false) }
@@ -138,6 +134,18 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
     val noLyrics = panel == Panel.Lyrics && lyrics is LyricsUi.None
     // "Uncropped album art" shows the whole cover as a card, so the (always cropped) Canvas video is not used then.
     val videoUrl = canvasUrl?.takeIf { it != failedUrl && !settings.artUncropped }
+    // A light cover can be kept dark: same cover, dark theme, accent from its darker colours. A Canvas video is
+    // always shown on the dark theme too, as in Velours.
+    val coverLook = if (settings.forceDark || videoUrl != null) cover?.darkAlternative ?: cover?.look else cover?.look
+    // Switch the ink at the midpoint of the background fade so text never sits on the wrong tone for long.
+    val wantLight = coverLook?.light ?: false
+    LaunchedEffect(wantLight) {
+        if (Ink.light != wantLight) {
+            delay(350)
+            Ink.light = wantLight
+        }
+    }
+    DisposableEffect(Unit) { onDispose { Ink.light = false } }
     // A Canvas video changes the background instantly, as in Velours; plain covers keep the 0.8 s colour fade.
     LaunchedEffect(coverLook, videoUrl != null) { look.animateTo(coverLook ?: DefaultLook, instant = videoUrl != null) }
     LaunchedEffect(panel) { vm.setQueueWanted(panel == Panel.Queue) }
@@ -337,6 +345,9 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
                 onCanvas = { vm.settings.setCanvasEnabled(it); failedUrl = null },
                 onCanvasUrl = { vm.settings.setCanvasUrl(it); failedUrl = null },
                 onCanvasSource = { vm.settings.setCanvasUseService(it); failedUrl = null },
+                onSpotifyLyrics = vm.settings::setSpotifyLyrics,
+                onLyricsSource = vm.settings::setLyricsUseService,
+                onLyricsUrl = vm.settings::setLyricsUrl,
                 onCanvasFullscreen = vm.settings::setCanvasFullscreen,
                 onCanvasYOffset = vm.settings::setCanvasYOffset,
                 onCanvasLyricsShadow = vm.settings::setCanvasLyricsShadow,
@@ -415,6 +426,9 @@ private fun MediaBackdrop(
         if (videoUrl != null) snap() else tween(900, easing = FastOutSlowInEasing),
         label = "spread",
     )
+    // Velours' canvas background: a 24 px copy of the video frame, blown up, blurred, more saturated and darker, so
+    // the screen takes the video's own colours (grey for a black-and-white video) and the picture fades into it.
+    var ambient by remember(videoUrl) { mutableStateOf<ImageBitmap?>(null) }
     Box(
         Modifier.fillMaxSize().drawBehind {
             if (landscape) {
@@ -432,6 +446,32 @@ private fun MediaBackdrop(
             }
         },
     ) {
+        val frame = ambient
+        if (landscape && showPicture && videoUrl != null && frame != null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { if (SoftShadowSupported) renderEffect = BlurEffect(70f, 70f, TileMode.Clamp) }
+                    .drawBehind {
+                        drawImage(
+                            frame,
+                            dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+                            filterQuality = FilterQuality.High,
+                            colorFilter = ColorFilter.colorMatrix(AmbientFilter),
+                        )
+                        // Velours' grain layer: an even dark veil plus a deeper one away from the lyrics.
+                        drawRect(Color.Black.copy(alpha = 0.34f))
+                        drawRect(
+                            Brush.radialGradient(
+                                0.25f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.55f),
+                                center = Offset(size.width * 0.28f, size.height * 0.5f),
+                                radius = size.width * 0.8f,
+                            ),
+                        )
+                    },
+            )
+        }
         if (showPicture) Box(
             Modifier
                 // The video is scaled to fill-and-crop its box; without this it spills past the cover area.
@@ -444,7 +484,7 @@ private fun MediaBackdrop(
                                 val h = c.maxHeight
                                 // Square on a phone; on wide tablets cap it so the cover stops where the lyrics begin
                                 // instead of showing through behind them.
-                                val blended = minOf(h, (c.maxWidth * 0.46f).toInt())
+                                val blended = minOf(h, (c.maxWidth * 0.56f).toInt())
                                 val w = (blended + (c.maxWidth - blended) * spreadState.value).toInt()
                                 val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
                                 layout(w, h) { placeable.place(0, 0) }
@@ -470,7 +510,7 @@ private fun MediaBackdrop(
                     )
                 }
             }
-            if (videoUrl != null) CanvasVideo(videoUrl, playing, onVideoFailed, Modifier.fillMaxSize(), yBias = yBias)
+            if (videoUrl != null) CanvasVideo(videoUrl, playing, onVideoFailed, Modifier.fillMaxSize(), yBias = yBias, onAmbient = { ambient = it.asImageBitmap() })
             if (!landscape) {
                 Box(
                     Modifier.fillMaxSize().drawBehind {
@@ -558,20 +598,35 @@ private fun CoverCard(art: ImageBitmap?, size: androidx.compose.ui.unit.Dp, modi
     }
 }
 
-/** Fades the content out toward its right edge so it dissolves into whatever is behind it; [spread] 1 removes the fade. The left edge is never touched. */
+/** Saturation ×1.6 and brightness ×0.6, the filter Velours puts on the blurred video background. */
+private val AmbientFilter = ColorMatrix().apply {
+    setToSaturation(1.6f)
+    timesAssign(ColorMatrix(floatArrayOf(0.6f, 0f, 0f, 0f, 0f, 0f, 0.6f, 0f, 0f, 0f, 0f, 0f, 0.6f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
+}
+
+/**
+ * Fades the content out toward its right edge so it dissolves into whatever is behind it; [spread] 1 removes the
+ * fade. The curve is Velours' scene mask: solid over the left half, then a long, smooth fade to nothing, so there
+ * is no visible edge. The left edge is never touched.
+ */
 private fun Modifier.feather(spread: () -> Float): Modifier = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
         drawContent()
         val keep = spread()
         if (keep >= 1f) return@drawWithContent
-        // The right edge loses its transparency as the picture spreads out.
-        val edge = Color.Black.copy(alpha = keep)
+        // Opacity at each stop, easing back to 1 as the picture spreads over the screen.
+        fun a(v: Float) = Color.Black.copy(alpha = v + (1f - v) * keep)
         drawRect(
             Brush.horizontalGradient(
                 0f to Color.Black,
-                0.58f to Color.Black,
-                1f to edge,
+                0.50f to Color.Black,
+                0.59f to a(0.80f),
+                0.68f to a(0.55f),
+                0.78f to a(0.28f),
+                0.88f to a(0.08f),
+                0.97f to a(0f),
+                1f to a(0f),
             ),
             blendMode = BlendMode.DstIn,
         )

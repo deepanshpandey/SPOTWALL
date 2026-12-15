@@ -1,5 +1,6 @@
 package app.spotwall.ui
 
+import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
@@ -16,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.viewinterop.AndroidView
@@ -163,12 +165,23 @@ fun CanvasVideo(
     onFailed: () -> Unit,
     modifier: Modifier = Modifier,
     yBias: Float = 0f,
+    /** Called every ~120 ms with a 24 px copy of the current frame, for the blurred background (as Velours does). */
+    onAmbient: ((Bitmap) -> Unit)? = null,
 ) {
     key(url) {
         var ready by remember { mutableStateOf(false) }
         // Shown the moment the first frame is ready (no fade), as in Velours.
         val alpha = if (ready) 1f else 0f
         val canvasPlayer = remember { CanvasPlayer(url, onFirstFrame = { ready = true }, onFailed = onFailed) }
+        var view by remember { mutableStateOf<TextureView?>(null) }
+        val ambientSink by rememberUpdatedState(onAmbient)
+        LaunchedEffect(ready) {
+            if (!ready) return@LaunchedEffect
+            while (true) {
+                ambientSink?.let { sink -> view?.getBitmap(24, 43)?.let(sink) }
+                kotlinx.coroutines.delay(120)
+            }
+        }
         DisposableEffect(Unit) {
             onDispose {
                 canvasPlayer.release()
@@ -190,7 +203,7 @@ fun CanvasVideo(
 
         Box(modifier) {
             AndroidView(
-                factory = { ctx -> TextureView(ctx).also { tv -> canvasPlayer.bind(tv) } },
+                factory = { ctx -> TextureView(ctx).also { tv -> canvasPlayer.bind(tv); view = tv } },
                 modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha },
             )
         }

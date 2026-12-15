@@ -89,6 +89,9 @@ class SheetActions(
     val onCanvas: (Boolean) -> Unit,
     val onCanvasUrl: (String) -> Unit,
     val onCanvasSource: (Boolean) -> Unit,
+    val onSpotifyLyrics: (Boolean) -> Unit,
+    val onLyricsSource: (Boolean) -> Unit,
+    val onLyricsUrl: (String) -> Unit,
     val onCanvasFullscreen: (Boolean) -> Unit,
     val onCanvasYOffset: (Float) -> Unit,
     val onCanvasLyricsShadow: (Boolean) -> Unit,
@@ -212,6 +215,25 @@ fun SettingsSheet(
                                 Divider()
                                 YOffsetRow(settings.canvasYOffset, tint, actions.onCanvasYOffset)
                             }
+                        }
+                    }
+                }
+
+                Group("Advanced lyrics")
+                Card {
+                    SwitchRow(
+                        "Spotify lyrics",
+                        "Use Spotify's own synced lyrics first. LRCLIB stays as the fallback when Spotify has none",
+                        settings.spotifyLyrics, tint, actions.onSpotifyLyrics,
+                    )
+                    AnimatedVisibility(
+                        settings.spotifyLyrics,
+                        enter = expandVertically(tween(220)) + fadeIn(),
+                        exit = shrinkVertically(tween(180)) + fadeOut(),
+                    ) {
+                        Column {
+                            Divider()
+                            LyricsSourceBlock(settings.lyricsUseService, hasSession, settings.lyricsUrl, actions)
                         }
                     }
                 }
@@ -505,6 +527,35 @@ private fun StepButton(label: String, accent: Color, onClick: () -> Unit) {
  * while you switch, so tapping a tab never deletes anything; "Remove session" is the only thing that signs out.
  */
 @Composable
+private fun SourceTabs(useService: Boolean, onPick: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        @Composable
+        fun Tab(label: String, selected: Boolean, onClick: () -> Unit) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                    .clickableNoRipple(onClick)
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicText(label, style = TextStyle(if (selected) Text0 else Text2, 13.sp, FontWeight.SemiBold))
+            }
+        }
+        Tab("Spotify Session", selected = !useService) { onPick(false) }
+        Tab("Service URL", selected = useService) { onPick(true) }
+    }
+}
+
+@Composable
 private fun CanvasSourcePicker(
     useService: Boolean,
     hasSession: Boolean,
@@ -522,32 +573,7 @@ private fun CanvasSourcePicker(
         )
         Spacer(Modifier.height(12.dp))
 
-        // Segmented tab bar
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color.White.copy(alpha = 0.07f))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            @Composable
-            fun Tab(label: String, selected: Boolean, onClick: () -> Unit) {
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
-                        .clickableNoRipple(onClick)
-                        .padding(vertical = 9.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BasicText(label, style = TextStyle(if (selected) Text0 else Text2, 13.sp, FontWeight.SemiBold))
-                }
-            }
-            Tab("Spotify Session", selected = !tab) { actions.onCanvasSource(false) }
-            Tab("Service URL", selected = tab) { actions.onCanvasSource(true) }
-        }
+        SourceTabs(tab) { actions.onCanvasSource(it) }
 
         Spacer(Modifier.height(14.dp))
 
@@ -619,6 +645,46 @@ private fun CanvasSourcePicker(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Where Spotify's lyrics come from: the saved Spotify session (shared with Canvas) or a service you host. */
+@Composable
+private fun LyricsSourceBlock(useService: Boolean, hasSession: Boolean, lyricsUrl: String, actions: SheetActions) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 13.dp)) {
+        BasicText("Lyrics source", style = TextStyle(Text0, 15.sp, FontWeight.Medium))
+        Spacer(Modifier.height(4.dp))
+        BasicText(
+            "Pick one: your Spotify session (the same one Canvas uses) or a URL you host. Unofficial, see LYRICS.md.",
+            style = TextStyle(Text2, 12.sp, lineHeight = 17.sp),
+        )
+        Spacer(Modifier.height(12.dp))
+        SourceTabs(useService) { actions.onLyricsSource(it) }
+        Spacer(Modifier.height(14.dp))
+        if (!useService) {
+            BasicText(
+                if (hasSession) "Using your saved Spotify session. Lyrics are fetched straight from Spotify."
+                else "No session saved yet. In the Canvas card above, choose Spotify Session and add your sp_dc cookie; lyrics reuse it.",
+                style = TextStyle(if (hasSession) Text1 else Text2, 12.sp, lineHeight = 17.sp),
+            )
+        } else {
+            var text by remember(lyricsUrl) { mutableStateOf(lyricsUrl) }
+            val valid = text.isBlank() || app.spotwall.cleanLyricsUrl(text) != null
+            BasicText(
+                "HTTPS base URL of a lyrics service you host (see LYRICS.md).",
+                style = TextStyle(Text2, 12.sp, lineHeight = 17.sp),
+            )
+            Spacer(Modifier.height(10.dp))
+            InputField(text, "https://your-lyrics-service.example.com", KeyboardType.Uri, isError = !valid) {
+                text = it
+                if (it.isBlank() || app.spotwall.cleanLyricsUrl(it) != null) actions.onLyricsUrl(it)
+            }
+            if (!valid) {
+                BasicText("Must start with https://", Modifier.padding(top = 6.dp), style = TextStyle(Danger, 12.sp))
+            } else if (text.isNotBlank()) {
+                BasicText("Lyrics fetched from your service, not from Spotify.", Modifier.padding(top = 6.dp), style = TextStyle(Text2, 12.sp))
             }
         }
     }
@@ -707,6 +773,8 @@ private fun AboutRows(onShowIntro: () -> Unit) {
     Row("Source code on GitHub", "Report issues, read the code, contribute") { uri.openUri(app.spotwall.Links.GITHUB) }
     Divider()
     Row("Canvas guide", "How to turn on Canvas videos, plus a ready-made service") { uri.openUri(app.spotwall.Links.CANVAS_GUIDE) }
+    Divider()
+    Row("Alternate lyrics guide", "Spotify's own synced lyrics, plus a ready-made service") { uri.openUri(app.spotwall.Links.LYRICS_GUIDE) }
     Divider()
     Row("Credits", "The projects that made this possible") { uri.openUri(app.spotwall.Links.CREDITS) }
     Hint("Spotwall ${app.spotwall.BuildConfig.VERSION_NAME}. Independent; not affiliated with Spotify.")
