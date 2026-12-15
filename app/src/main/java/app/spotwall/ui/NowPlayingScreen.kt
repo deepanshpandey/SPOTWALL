@@ -4,11 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,7 +21,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,12 +29,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -51,10 +46,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -78,7 +71,6 @@ import androidx.compose.ui.graphics.lerp
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -125,17 +117,9 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
     val clock = remember { PositionClock(vm.playback) }
     LaunchedEffect(clock) { clock.run() }
     // A light cover can be kept dark: same cover, dark theme, accent from its darker colours.
-    // Also force-dark while canvas accent shift is on and a canvas is playing — Velours always keeps
-    // a dark ambient background behind the canvas video, never the washed-out light palette.
-    val canvasShiftActive = settings.canvasAccentShift &&
-        canvasUrl != null && canvasStatus == CanvasStatus.Playing
-    val coverLook = when {
-        settings.forceDark || canvasShiftActive -> cover?.darkAlternative ?: cover?.look
-        else -> cover?.look
-    }
-    LaunchedEffect(coverLook) { look.animateTo(coverLook ?: DefaultLook) }
+    val coverLook = if (settings.forceDark) cover?.darkAlternative ?: cover?.look else cover?.look
     // Switch the ink at the midpoint of the background fade so text never sits on the wrong tone for long.
-    val wantLight = if (canvasShiftActive) false else (coverLook?.light ?: false)
+    val wantLight = coverLook?.light ?: false
     LaunchedEffect(wantLight) {
         if (Ink.light != wantLight) {
             delay(350)
@@ -154,6 +138,8 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
     val noLyrics = panel == Panel.Lyrics && lyrics is LyricsUi.None
     // "Uncropped album art" shows the whole cover as a card, so the (always cropped) Canvas video is not used then.
     val videoUrl = canvasUrl?.takeIf { it != failedUrl && !settings.artUncropped }
+    // A Canvas video changes the background instantly, as in Velours; plain covers keep the 0.8 s colour fade.
+    LaunchedEffect(coverLook, videoUrl != null) { look.animateTo(coverLook ?: DefaultLook, instant = videoUrl != null) }
     LaunchedEffect(panel) { vm.setQueueWanted(panel == Panel.Queue) }
 
     // Idle: after a few seconds of no touch (while playing) the controls fade away and the title, artist and
@@ -263,30 +249,14 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
                 }
             },
     ) {
-        // Single hue-cycling accent shared by both the backdrop bloom and the word glow.
-        // canvasShiftActive is computed at the top of the composable alongside coverLook.
-        val accentHueTransition = rememberInfiniteTransition(label = "accentHue")
-        val accentHueOffset by accentHueTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(28_000, easing = LinearEasing), RepeatMode.Restart),
-            label = "hueOffset",
-        )
-        val baseAccentGlobal = if (settings.accentTint) look.accent else TextPrimary
-        val effectiveAccent: Color = if (canvasShiftActive) {
-            hueShift(baseAccentGlobal, accentHueOffset)
-        } else {
-            baseAccentGlobal
-        }
+        // One colour for the word glow and the settings sheet: the cover's accent, or white when tint is off.
+        val glowColor = if (settings.accentTint) look.accent else TextPrimary
         MediaBackdrop(
             art = cover?.image, videoUrl = videoUrl, playing = modes.isPlaying, look = look, landscape = landscape,
             full = backdropFull, tint = settings.accentTint, light = Ink.light, portraitArtPx = portraitArtPx,
             showPicture = !uncropped,
             yBias = if (canvasFull) settings.canvasYOffset else 0f,
             veil = canvasFull && settings.canvasLyricsShadow,
-            accentOverride = effectiveAccent,
-            ambientBackground = canvasShiftActive,
-            suppressBloom = canvasShiftActive,
         ) { failedUrl = videoUrl }
 
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -296,7 +266,7 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
                 val player: @Composable () -> Unit = {
                     PlayerBlock(vm, track, modes, clock, panel, ::toggle, calmProgress)
                 }
-                val glow = if (settings.glow) effectiveAccent else null
+                val glow = if (settings.glow) glowColor else null
                 val seekFromLyrics: (Long) -> Unit = { ms -> if (android.os.SystemClock.uptimeMillis() - wokeAt > WAKE_GUARD_MS) vm.seek(ms) }
                 val right: @Composable () -> Unit = { RightPane(vm, panel, lyrics, queue, clock, settings.lyricsScale, glow, seekFromLyrics, if (landscape) 40.dp else 72.dp) }
                 val art = cover?.image
@@ -373,7 +343,6 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
                 onArtUncropped = vm.settings::setArtUncropped,
                 onGlow = vm.settings::setGlow,
                 onAccent = vm.settings::setAccentTint,
-                onCanvasAccentShift = vm.settings::setCanvasAccentShift,
                 onAwake = vm.settings::setKeepAwake,
                 onAutoHide = vm.settings::setAutoHide,
                 onShadows = vm.settings::setShadows,
@@ -407,8 +376,7 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
             hasSession = hasSession,
             appFontMessage = fontMessages.app,
             lyricsFontMessage = fontMessages.lyrics,
-            accent = effectiveAccent,
-            canvasActive = canvasShiftActive,
+            accent = glowColor,
             actions = sheetActions,
         )
 
@@ -438,16 +406,15 @@ private fun MediaBackdrop(
     yBias: Float,
     /** Darken the lyrics side while the Canvas fills the screen, so the lyrics stay readable over the video. */
     veil: Boolean,
-    /** Overrides look.accent for the radial bloom (used for hue-cycling). Falls back to look.accent when null. */
-    accentOverride: Color = look.accent,
-    /** Draw the Velours-style ambient backdrop: a heavily blurred, live-sampled copy of the canvas video. */
-    ambientBackground: Boolean = false,
-    /** When true (canvas is active + shift on), suppress the accent radial bloom — the ambient backdrop provides colour. */
-    suppressBloom: Boolean = false,
     onVideoFailed: () -> Unit,
 ) {
     // 0 = square picture blended into the background, 1 = picture over the whole screen.
-    val spreadState = animateFloatAsState(if (full) 1f else 0f, tween(900, easing = FastOutSlowInEasing), label = "spread")
+    // With a Canvas video the picture changes instantly, as in Velours; the cover-only spread still eases.
+    val spreadState = animateFloatAsState(
+        if (full) 1f else 0f,
+        if (videoUrl != null) snap() else tween(900, easing = FastOutSlowInEasing),
+        label = "spread",
+    )
     Box(
         Modifier.fillMaxSize().drawBehind {
             if (landscape) {
@@ -503,7 +470,7 @@ private fun MediaBackdrop(
                     )
                 }
             }
-            if (videoUrl != null) CanvasVideo(videoUrl, playing, onVideoFailed, Modifier.fillMaxSize(), yBias = yBias, ambientBackground = ambientBackground)
+            if (videoUrl != null) CanvasVideo(videoUrl, playing, onVideoFailed, Modifier.fillMaxSize(), yBias = yBias)
             if (!landscape) {
                 Box(
                     Modifier.fillMaxSize().drawBehind {
@@ -535,23 +502,12 @@ private fun MediaBackdrop(
                     val t = if (showPicture) spreadState.value else 0f
                     val blendAmount = 1f - t
                     if (!showPicture) {
-                        // No picture to shade: just the soft accent bloom behind the lyrics.
-                        // suppressBloom is true while the canvas ambient backdrop is active — the backdrop
-                        // already provides colour, so we skip the overlay entirely.
-                        if (tint && !suppressBloom) {
-                            drawRect(
-                                Brush.radialGradient(
-                                    0f to accentOverride.copy(alpha = if (light) 0.10f else 0.16f),
-                                    1f to Color.Transparent,
-                                    center = Offset(size.width * 0.78f, size.height * 0.45f),
-                                    radius = size.maxDimension * 0.5f,
-                                ),
-                            )
-                        }
+                        // No picture to shade, and no accent wash: the tone gradient behind is all there is.
                         return@drawBehind
                     }
                     // Veil over the lyrics side: keeps text legible where the art is still fading out.
-                    if (blendAmount > 0f) {
+                    // Not over a video: the picture stays clean, like Velours (the blend itself does the fading).
+                    if (blendAmount > 0f && videoUrl == null) {
                         drawRect(
                             Brush.horizontalGradient(
                                 0.30f to Color.Transparent,
@@ -559,16 +515,6 @@ private fun MediaBackdrop(
                                 1f to deep.copy(alpha = 0.20f * blendAmount),
                             ),
                         )
-                        if (tint && !suppressBloom) {
-                            drawRect(
-                                Brush.radialGradient(
-                                    0f to accentOverride.copy(alpha = (if (light) 0.10f else 0.16f) * blendAmount),
-                                    1f to Color.Transparent,
-                                    center = Offset(size.width * 0.78f, size.height * 0.45f),
-                                    radius = size.maxDimension * 0.5f,
-                                ),
-                            )
-                        }
                     }
                     // Full-screen Canvas: one smooth veil across the whole width (no hard edge anywhere), strongest
                     // over the lyrics, so they stay readable on top of the moving video.
@@ -582,19 +528,10 @@ private fun MediaBackdrop(
                             ),
                         )
                     }
-                    // Behind the title and controls: a low shade, plus a soft pool in the bottom-left corner
-                    // once the picture fills the screen (the player sits on top of it).
+                    // A video is shown as it is. Plain cover art gets a low shade along the bottom so the
+                    // player stays readable once the picture fills the screen.
+                    if (videoUrl != null) return@drawBehind
                     drawRect(Brush.verticalGradient(0.45f to Color.Transparent, 1f to deep.copy(alpha = if (light) 0.80f else 0.72f)))
-                    if (t > 0f) {
-                        drawRect(
-                            Brush.radialGradient(
-                                0f to deep.copy(alpha = 0.55f * t),
-                                1f to Color.Transparent,
-                                center = Offset(0f, size.height),
-                                radius = size.width * 0.5f,
-                            ),
-                        )
-                    }
                 },
             )
         }
@@ -621,19 +558,18 @@ private fun CoverCard(art: ImageBitmap?, size: androidx.compose.ui.unit.Dp, modi
     }
 }
 
-/** Fades the content out toward both sides so it dissolves into whatever is behind it; [spread] 1 removes the fade. */
+/** Fades the content out toward its right edge so it dissolves into whatever is behind it; [spread] 1 removes the fade. The left edge is never touched. */
 private fun Modifier.feather(spread: () -> Float): Modifier = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
         drawContent()
         val keep = spread()
         if (keep >= 1f) return@drawWithContent
-        // The edges lose their transparency as the picture spreads out.
+        // The right edge loses its transparency as the picture spreads out.
         val edge = Color.Black.copy(alpha = keep)
         drawRect(
             Brush.horizontalGradient(
-                0f to edge,
-                0.14f to Color.Black,
+                0f to Color.Black,
                 0.58f to Color.Black,
                 1f to edge,
             ),
@@ -832,13 +768,3 @@ private fun EmptyState(issue: ConnectionIssue, onLogout: () -> Unit) {
     }
 }
 
-/**
- * Returns [base] with its hue rotated by [degrees] while keeping saturation and lightness the same.
- * Uses Android's Color.colorToHSV / HSVToColor so we stay on the main thread with no allocation pressure.
- */
-private fun hueShift(base: Color, degrees: Float): Color {
-    val hsv = FloatArray(3)
-    android.graphics.Color.colorToHSV(base.toArgb(), hsv)
-    hsv[0] = (hsv[0] + degrees) % 360f
-    return Color(android.graphics.Color.HSVToColor(hsv))
-}

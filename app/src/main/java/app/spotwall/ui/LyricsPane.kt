@@ -50,6 +50,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalDensity
@@ -285,129 +286,119 @@ private fun wordBounds(layout: TextLayoutResult, charRange: IntRange): Rect? {
     return if (l == Float.MAX_VALUE) null else Rect(l, t, r, b)
 }
 
-/**
- * Smoothly tracked alpha per word.
- * Rise τ ≈ 0.15 s → 0 → 1.  Fall τ ≈ 0.12 s → 1 → 0 (snaps off as the sweep passes).
- */
+/** Glow strength of a word once the sweep has passed it. Velours keeps sung words at 0.7. */
+private const val GLOW_SUNG = 0.7f
+
+/** Eased glow strength per word, tracked across frames. */
 private class WordGlowState(wordCount: Int) {
     val alpha = FloatArray(wordCount) { 0f }
     var lastWallMs: Long = 0L
 }
 
 /**
- * Update [state] so only the **next** word glows — the first word whose window hasn't started yet.
- * [advance] shifts the detection earlier in progress-space so the glow peaks just as the sweep
- * arrives, rather than starting to rise only when the sweep is already there.
+ * Velours' word states: a word lights to full while the sweep is on it, settles to [GLOW_SUNG] once it has
+ * been sung, and is dark before that. Lighting takes about 0.3 s and settling about 0.8 s, as in the theme's CSS.
  */
-private fun WordGlowState.tick(p: Float, windows: List<Pair<Float, Float>>, advance: Float) {
+private fun WordGlowState.tick(p: Float, windows: List<Pair<Float, Float>>) {
     val now = System.currentTimeMillis()
     val dt = if (lastWallMs == 0L) 0.016f else ((now - lastWallMs).coerceIn(1, 100) / 1000f)
     lastWallMs = now
-    // Subtract advance so we look earlier in the window list — the next word is detected
-    // before the sweep actually reaches it, giving the glow time to rise to full brightness.
-    val pLook = p - advance
-    // Find the index of the next upcoming word using the advanced position.
-    val nextIdx = windows.indexOfFirst { (a, _) -> pLook < a }
     for (i in windows.indices) {
-        // Only the next word gets a target of 1; everything else targets 0.
-        val target = if (i == nextIdx) 1f else 0f
+        val (start, end) = windows[i]
+        val target = when {
+            p < start -> 0f
+            p < end -> 1f
+            else -> GLOW_SUNG
+        }
         val cur = alpha[i]
-        // Rise τ = 0.15 s; fall τ = 0.12 s (quick snap off as the sweep passes the word).
-        val k = 1f - exp(if (target > cur) -dt / 0.15f else -dt / 0.12f)
-        alpha[i] = cur + (target - cur) * k
+        val tau = if (target > cur) 0.10f else 0.30f
+        alpha[i] = cur + (target - cur) * (1f - exp(-dt / tau))
     }
 }
 
+/** Offscreen layers the halo is built in: the glyph copy, two blurred halos, and the cut-out result. */
+private class GlowLayers(
+    val source: GraphicsLayer,
+    val tight: GraphicsLayer,
+    val wide: GraphicsLayer,
+    val cutOut: GraphicsLayer,
+)
+
 /**
- * Draw the next-word glow bloom for the active line.
- *
- * Only the next upcoming word (the first one the sweep hasn't reached yet) glows. It fades in
- * as it becomes "next" and snaps off quickly as the sweep passes through it.
+ * Draws the Velours bloom for the lit words of the active line: a white halo made of a tight glow (the
+ * outline) and a wide one (the diffuse light). Each word's glyph outline is drawn on its own, so the halo is
+ * not cut off at the word box and only lit words glow. The glyphs themselves are cut out, so the halo never
+ * shows through the letters, and a row band keeps the halo from bleeding into neighbouring lines.
  */
 private fun DrawScope.drawWordGlow(
     layout: TextLayoutResult,
-    text: String,
     words: List<IntRange>,
-    windows: List<Pair<Float, Float>>,
+    wordLayouts: List<TextLayoutResult>,
     state: WordGlowState,
-    p: Float,
-    advance: Float,
     glow: Color,
     fontPx: Float,
-    blurred: GraphicsLayer,
-    cutOut: GraphicsLayer,
+    layers: GlowLayers,
 ) {
-    if (words.isEmpty() || windows.isEmpty()) return
-    state.tick(p, windows, advance)
     if (state.alpha.all { it < 0.01f }) return
 
-    val bloomRadius = fontPx * 0.22f
-    val pad = (bloomRadius * 4f).toInt().coerceAtLeast(8)
+    val tightR = fontPx * 0.12f
+    val wideR = fontPx * 0.45f
+    val pad = (wideR * 3f).toInt().coerceAtLeast(8)
     val bounds = IntSize(size.width.toInt() + 2 * pad, size.height.toInt() + 2 * pad)
 
-    // Collect the row band(s) that have active glow — used to mask blur bleed after the fact.
-    // BlurEffect spreads pixels outward AFTER recording, so clipRect alone can't stop it crossing rows.
-    // We keep a union of the active words' vertical extents and use a DstIn mask post-blur.
-    var rowTop    = Float.MAX_VALUE
+    // Vertical band of the lit words; the halo is kept inside it (plus one wide radius).
+    var rowTop = Float.MAX_VALUE
     var rowBottom = -Float.MAX_VALUE
-
-    blurred.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-    blurred.renderEffect = BlurEffect(bloomRadius, bloomRadius, TileMode.Decal)
-    blurred.record(this, layoutDirection, bounds) {
+    layers.source.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+    layers.source.record(this, layoutDirection, bounds) {
         translate(pad.toFloat(), pad.toFloat()) {
             for (i in words.indices) {
                 val a = state.alpha[i]
                 if (a < 0.01f) continue
                 val bbox = wordBounds(layout, words[i]) ?: continue
-                // Track the vertical span of all glowing words.
-                if (bbox.top    < rowTop)    rowTop    = bbox.top
+                if (bbox.top < rowTop) rowTop = bbox.top
                 if (bbox.bottom > rowBottom) rowBottom = bbox.bottom
-                // clipRect restricts what gets drawn into the layer (column + row).
-                val cl = (bbox.left   - fontPx * 0.08f).coerceAtLeast(0f)
-                val cr = (bbox.right  + fontPx * 0.08f).coerceAtMost(this.size.width)
-                val ct = (bbox.top    - fontPx * 0.12f).coerceAtLeast(0f)
-                val cb = (bbox.bottom + fontPx * 0.12f).coerceAtMost(this.size.height)
-                clipRect(cl, ct, cr, cb) {
-                    drawText(layout, color = glow.copy(alpha = a))
-                    drawText(layout, color = glow.copy(alpha = a * 0.6f))
-                }
+                // The word is drawn on its own, so its halo is not clipped to the word box and never
+                // catches a neighbouring word.
+                drawText(wordLayouts[i], color = glow.copy(alpha = a), topLeft = Offset(bbox.left, bbox.top))
             }
         }
     }
+    if (rowTop == Float.MAX_VALUE) return
 
-    // Cut the solid letter shapes out, then apply a row-band mask to erase blur that bled
-    // above or below the glowing word's own text row.
-    // DstIn keeps only pixels where the mask is opaque — draw a solid rect for the keep zone,
-    // leaving everything else transparent (the layer is Offscreen so outside = already clear).
-    cutOut.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-    cutOut.record(this, layoutDirection, bounds) {
-        drawLayer(blurred)
-        if (rowTop != Float.MAX_VALUE) {
-            // Allow the bloom to spread up/down by one blur radius beyond the glyph row,
-            // but no further — this is enough for a soft halo without crossing into the next row.
-            val maskTop    = (pad + rowTop    - bloomRadius).coerceAtLeast(0f)
-            val maskBottom = (pad + rowBottom + bloomRadius).coerceAtMost(size.height.toFloat())
-            // Draw the keep-zone as opaque white with DstIn — only pixels inside survive.
-            drawRect(
-                Color.White,
-                Offset(0f, maskTop),
-                Size(size.width.toFloat(), (maskBottom - maskTop).coerceAtLeast(0f)),
-                blendMode = BlendMode.DstIn,
-            )
-        }
+    layers.tight.renderEffect = BlurEffect(tightR, tightR, TileMode.Decal)
+    layers.tight.alpha = 0.9f
+    layers.tight.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+    layers.tight.record(this, layoutDirection, bounds) { drawLayer(layers.source) }
+
+    layers.wide.renderEffect = BlurEffect(wideR, wideR, TileMode.Decal)
+    layers.wide.alpha = 0.55f
+    layers.wide.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+    layers.wide.record(this, layoutDirection, bounds) { drawLayer(layers.source) }
+
+    layers.cutOut.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+    layers.cutOut.record(this, layoutDirection, bounds) {
+        drawLayer(layers.tight)
+        drawLayer(layers.wide)
+        // DstIn keeps only the band around the lit words' row; everything else in the layer is erased.
+        val maskTop = (pad + rowTop - wideR).coerceAtLeast(0f)
+        val maskBottom = (pad + rowBottom + wideR).coerceAtMost(bounds.height.toFloat())
+        drawRect(
+            Color.White,
+            Offset(0f, maskTop),
+            Size(bounds.width.toFloat(), (maskBottom - maskTop).coerceAtLeast(0f)),
+            blendMode = BlendMode.DstIn,
+        )
         translate(pad.toFloat(), pad.toFloat()) {
             drawText(layout, color = Color.Black, blendMode = BlendMode.DstOut)
         }
     }
-    translate(-pad.toFloat(), -pad.toFloat()) { drawLayer(cutOut) }
+    translate(-pad.toFloat(), -pad.toFloat()) { drawLayer(layers.cutOut) }
 }
 
 /**
- * Dim text with a bright copy revealed left-to-right as [progress] grows.
- *
- * While singing, the next upcoming word glows: it fades in as the sweep approaches, then snaps
- * off as the sweep passes through it and the following word becomes "next". No trail is left —
- * only the single next word is lit at any moment.
+ * Dim text with a bright copy revealed left-to-right as [progress] grows, plus the Velours word glow: each word
+ * lights as the sweep reaches it and settles to a softer glow once sung (see [tick]).
  */
 @Composable
 private fun KaraokeText(
@@ -435,10 +426,14 @@ private fun KaraokeText(
     // Word glow state — reset whenever the active line changes (text changes).
     val wordList  = remember(text) { wordRanges(text) }
     val glowState = remember(text) { WordGlowState(wordList.size) }
+    // Each word measured on its own, for the glow halo (see drawWordGlow).
+    val measurer = rememberTextMeasurer()
+    val wordLayouts = remember(text, fill) {
+        wordList.map { measurer.measure(text.substring(it.first, it.last + 1), fill) }
+    }
 
     val glowModifier: Modifier = if (softGlow && phase == Phase.Singing) {
-        val blurred = rememberGraphicsLayer()
-        val cutOut  = rememberGraphicsLayer()
+        val layers = GlowLayers(rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer())
         Modifier.drawWithContent {
             val layout = holder.result
             if (layout != null && glow != null && wordList.isNotEmpty()) {
@@ -456,15 +451,12 @@ private fun KaraokeText(
                         windows += cursor to cursor + share
                         cursor += share
                     }
-                    // Anticipate by 150 ms in progress-space so the glow is already bright when the sweep arrives.
-                    val advance = if (sweepMs > 0) (150f / sweepMs).coerceIn(0f, 0.5f) else 0f
-                    drawWordGlow(layout, text, wordList, windows, glowState, p, advance, glow, fontPx, blurred, cutOut)
+                    glowState.tick(p, windows)
+                    drawWordGlow(layout, wordList, wordLayouts, glowState, glow, fontPx, layers)
                 }
             }
             drawContent()
-            // Brighten the glowing word's text to full white at the glow's current alpha.
-            // The bloom halo renders behind the text; this matching pass makes the letters
-            // themselves pop to white so the word looks lit, not just surrounded by light.
+            // Brighten the lit words' letters to match their glow, so they look lit, not just surrounded by light.
             val layout2 = holder.result
             if (layout2 != null && glow != null && wordList.isNotEmpty() && glowState.alpha.any { it > 0.01f }) {
                 for (i in wordList.indices) {

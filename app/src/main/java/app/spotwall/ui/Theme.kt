@@ -97,10 +97,10 @@ class LookState(initial: Look) {
     val left: Color get() = lerp(from.left, to.left, t.value)
     val right: Color get() = lerp(from.right, to.right, t.value)
 
-    suspend fun animateTo(look: Look) {
+    suspend fun animateTo(look: Look, instant: Boolean = false) {
         from = Look(accent, bg, bgDeep, left, right)
         to = look
         t.snapTo(0f)
-        t.animateTo(1f, tween(durationMillis = 800, easing = FastOutSlowInEasing))
+        if (instant) t.snapTo(1f) else t.animateTo(1f, tween(durationMillis = 800, easing = FastOutSlowInEasing))
     }
 }
