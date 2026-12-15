@@ -1,4 +1,10 @@
-# Spotwall
+<p align="center">
+  <img src="docs/logo/logo.svg" width="112" alt="Spotwall logo">
+</p>
+
+<h1 align="center">Spotwall</h1>
+
+<p align="center"><em>Your music, full screen.</em> Synced lyrics, Canvas videos and artwork that blends into the screen.</p>
 
 A full-screen **now-playing display for Android**: synced lyrics, the artist's Canvas video, and a colour scheme that follows the album art. It is meant to sit on a desk or a wall and look good from across the room, and it still works as a normal phone app in portrait.
 
