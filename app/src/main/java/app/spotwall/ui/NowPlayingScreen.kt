@@ -146,7 +146,8 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
             Ink.light = wantLight
         }
     }
-    DisposableEffect(Unit) { onDispose { Ink.light = false } }
+    DisposableEffect(Unit) { onDispose { Ink.light = false; Ink.videoOn = false } }
+    SideEffect { Ink.videoOn = videoUrl != null }
     // A Canvas video changes the background instantly, as in Velours; plain covers keep the 0.8 s colour fade.
     LaunchedEffect(coverLook, videoUrl != null) { look.animateTo(coverLook ?: DefaultLook, instant = videoUrl != null) }
     LaunchedEffect(panel) { vm.setQueueWanted(panel == Panel.Queue) }
@@ -486,7 +487,7 @@ private fun MediaBackdrop(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { if (SoftShadowSupported) renderEffect = BlurEffect(70f, 70f, TileMode.Clamp) }
+                    .graphicsLayer { if (SoftShadowSupported) renderEffect = BlurEffect(AMBIENT_BLUR, AMBIENT_BLUR, TileMode.Clamp) }
                     .drawBehind {
                         drawImage(
                             frame,
@@ -632,6 +633,9 @@ private fun CoverCard(art: ImageBitmap?, size: androidx.compose.ui.unit.Dp, modi
         }
     }
 }
+
+/** Blur radius (px) of the wash made from the video frame; large, so it reads as soft colour with no shapes. */
+private const val AMBIENT_BLUR = 180f
 
 /** Saturation ×1.6 and brightness ×0.6, the filter Velours puts on the blurred video background. */
 private val AmbientFilter = ColorMatrix().apply {

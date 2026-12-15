@@ -45,6 +45,9 @@ object Ink {
     val primary: Color get() = if (light) Color(0xFF15171B) else Color(0xFFF4F3F0)
     val muted: Color get() = primary.copy(alpha = 0.62f)
 
+    /** A Canvas video is on screen: the lyric glow and the blended background use a wider blur. */
+    var videoOn by mutableStateOf(false)
+
     /** Master switch for the shadows behind text and controls (a setting). */
     var shadowsOn by mutableStateOf(true)
 

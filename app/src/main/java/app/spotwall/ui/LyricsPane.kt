@@ -286,6 +286,9 @@ private fun wordBounds(layout: TextLayoutResult, charRange: IntRange): Rect? {
     return if (l == Float.MAX_VALUE) null else Rect(l, t, r, b)
 }
 
+/** How much wider the lyric glow's blur is while a Canvas video plays. */
+private const val VIDEO_GLOW_SPREAD = 1.6f
+
 /** Glow strength of a word once the sweep has passed it. Velours keeps sung words at 0.7. */
 private const val GLOW_SUNG = 0.7f
 
@@ -341,8 +344,10 @@ private fun DrawScope.drawWordGlow(
 ) {
     if (state.alpha.all { it < 0.01f }) return
 
-    val tightR = fontPx * 0.12f
-    val wideR = fontPx * 0.45f
+    // Over a Canvas video the halo is wider and softer, so it carries over the moving picture.
+    val spread = if (Ink.videoOn) VIDEO_GLOW_SPREAD else 1f
+    val tightR = fontPx * 0.12f * spread
+    val wideR = fontPx * 0.45f * spread
     val pad = (wideR * 3f).toInt().coerceAtLeast(8)
     val bounds = IntSize(size.width.toInt() + 2 * pad, size.height.toInt() + 2 * pad)
 

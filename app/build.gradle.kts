@@ -23,8 +23,8 @@ android {
         applicationId = "app.spotwall"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
         val clientId = localProps.getProperty("SPOTIFY_CLIENT_ID", "").trim()
         buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$clientId\"")
