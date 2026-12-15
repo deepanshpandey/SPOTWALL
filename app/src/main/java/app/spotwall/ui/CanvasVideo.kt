@@ -222,11 +222,10 @@ fun CanvasVideo(
             }
         }
 
-        // Ambient backdrop layer: tiny bitmap scaled up and heavily blurred.
-        val videoFadeAlpha = alpha // capture for lambda
-
         Box(modifier) {
             // Ambient blur layer drawn behind the video.
+            // Alpha is constant — not tied to videoFadeAlpha — so the background switches instantly
+            // the moment canvasShiftActive turns on, just like Velours's immediate background change.
             if (ambientBackground) {
                 val bmp = ambientBitmap
                 Box(
@@ -236,9 +235,8 @@ fun CanvasVideo(
                             // Heavy blur — 80 dp equivalent; at this scale (the bitmap is 24px blown to full
                             // screen) even a moderate blur value produces a fully-diffused colour wash.
                             renderEffect = BlurEffect(80f, 80f, TileMode.Clamp)
-                            // Darken and boost saturation via alpha + color filter — matches Velours's
-                            // brightness(0.6) saturate(1.6).
-                            this.alpha = videoFadeAlpha * 0.9f
+                            // Darken to match Velours's brightness(0.6).
+                            this.alpha = 0.9f
                         }
                         .drawBehind {
                             if (bmp != null && !bmp.isRecycled) {
@@ -252,7 +250,7 @@ fun CanvasVideo(
             }
             AndroidView(
                 factory = { ctx -> TextureView(ctx).also { tv -> canvasPlayer.bind(tv); textureViewRef = tv } },
-                modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = videoFadeAlpha },
+                modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha },
             )
         }
     }

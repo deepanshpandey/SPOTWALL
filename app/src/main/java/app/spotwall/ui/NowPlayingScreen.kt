@@ -286,6 +286,7 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
             veil = canvasFull && settings.canvasLyricsShadow,
             accentOverride = effectiveAccent,
             ambientBackground = canvasShiftActive,
+            suppressBloom = canvasShiftActive,
         ) { failedUrl = videoUrl }
 
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -441,6 +442,8 @@ private fun MediaBackdrop(
     accentOverride: Color = look.accent,
     /** Draw the Velours-style ambient backdrop: a heavily blurred, live-sampled copy of the canvas video. */
     ambientBackground: Boolean = false,
+    /** When true (canvas is active + shift on), suppress the accent radial bloom — the ambient backdrop provides colour. */
+    suppressBloom: Boolean = false,
     onVideoFailed: () -> Unit,
 ) {
     // 0 = square picture blended into the background, 1 = picture over the whole screen.
@@ -533,7 +536,9 @@ private fun MediaBackdrop(
                     val blendAmount = 1f - t
                     if (!showPicture) {
                         // No picture to shade: just the soft accent bloom behind the lyrics.
-                        if (tint) {
+                        // suppressBloom is true while the canvas ambient backdrop is active — the backdrop
+                        // already provides colour, so we skip the overlay entirely.
+                        if (tint && !suppressBloom) {
                             drawRect(
                                 Brush.radialGradient(
                                     0f to accentOverride.copy(alpha = if (light) 0.10f else 0.16f),
@@ -554,7 +559,7 @@ private fun MediaBackdrop(
                                 1f to deep.copy(alpha = 0.20f * blendAmount),
                             ),
                         )
-                        if (tint) {
+                        if (tint && !suppressBloom) {
                             drawRect(
                                 Brush.radialGradient(
                                     0f to accentOverride.copy(alpha = (if (light) 0.10f else 0.16f) * blendAmount),
