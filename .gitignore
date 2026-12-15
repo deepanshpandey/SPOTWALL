@@ -12,3 +12,4 @@
 .bob/
 /keystore.properties
 /TEMP/
+*kotlin-compiler*
