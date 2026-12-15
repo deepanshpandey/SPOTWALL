@@ -103,6 +103,22 @@ Spotwall only displays and controls what Spotify is playing elsewhere. Start a s
 
 4. Open the app, tap **Log in with Spotify**, and approve the permissions.
 
+### Building a release
+
+```sh
+./gradlew :app:testDebugUnitTest   # run the tests first
+./gradlew :app:assembleRelease     # minified and signed with keystore.properties
+```
+
+The APK is written to `app/build/outputs/apk/release/app-release.apk`. To check its signature and install it:
+
+```sh
+$ANDROID_HOME/build-tools/<version>/apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+Without `keystore.properties` the release APK is unsigned and Android will refuse to install it. A debug build is `./gradlew :app:installDebug`, or `:app:assembleDebug` for the APK at `app/build/outputs/apk/debug/app-debug.apk`.
+
 > A debug build and a release build are signed with different keys, so Android will not install one over the other. Uninstall first (this clears the login), or stick to one build type.
 
 ## Using it
