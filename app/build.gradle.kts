@@ -28,6 +28,9 @@ android {
 
         val clientId = localProps.getProperty("SPOTIFY_CLIENT_ID", "").trim()
         buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$clientId\"")
+
+        val canvasUrl = localProps.getProperty("CANVAS_API_URL", "").trim()
+        buildConfigField("String", "CANVAS_API_URL", "\"$canvasUrl\"")
     }
 
     buildFeatures {
@@ -76,5 +79,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)
+    testImplementation(libs.json)
     testImplementation(libs.kotlinx.coroutines.test)
 }

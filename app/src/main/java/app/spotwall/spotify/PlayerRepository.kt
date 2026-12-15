@@ -97,15 +97,19 @@ class PlayerRepository(private val api: SpotifyApi, private val scope: Coroutine
 
     /** One poll. Returns how long to wait before the next one. */
     private suspend fun refresh(): Long {
-        when (val reply = api.playbackState()) {
+        val sentAt = SystemClock.elapsedRealtime()
+        val reply = api.playbackState()
+        // Spotify's progress_ms was true roughly halfway through the round trip, not when the reply arrived.
+        val sampledAt = (sentAt + SystemClock.elapsedRealtime()) / 2
+        when (reply) {
             is Reply.Ok -> {
-                val s = SpotifyApi.parseState(reply.body)
+                val s = SpotifyApi.parseState(reply.body, sampledAt)
                 if (s == null) {
                     _state.value = PlaybackState()
                     _issue.value = ConnectionIssue.NoDevice
                     return IDLE_MS
                 }
-                _state.value = steady(_state.value, s)
+                _state.value = _state.value.reconciledWith(s)
                 _issue.value = ConnectionIssue.None
                 if (queueWanted && queueForTrack != s.trackId) loadQueue(s.trackId)
                 return nextDelay(s)
@@ -143,16 +147,6 @@ class PlayerRepository(private val api: SpotifyApi, private val scope: Coroutine
         }
     }
 
-    /**
-     * Keeps the previous progress sample when it already agrees with Spotify's. Otherwise network latency would
-     * nudge the lyric sweep backwards or forwards by a few frames on every poll.
-     */
-    private fun steady(prev: PlaybackState, fresh: PlaybackState): PlaybackState {
-        if (fresh.trackId != prev.trackId || !fresh.isPlaying || !prev.isPlaying) return fresh
-        val drift = kotlin.math.abs(prev.positionAt(fresh.sampledAtMs) - fresh.progressMs)
-        return if (drift < DRIFT_TOLERANCE_MS) fresh.copy(progressMs = prev.progressMs, sampledAtMs = prev.sampledAtMs) else fresh
-    }
-
     private suspend fun loadQueue(forTrack: String) {
         val reply = api.queue()
         if (reply is Reply.Ok) {
@@ -174,7 +168,6 @@ class PlayerRepository(private val api: SpotifyApi, private val scope: Coroutine
         const val IDLE_MS = 6_000L
         const val OFFLINE_MS = 5_000L
         const val RESYNC_DELAY_MS = 700L
-        const val DRIFT_TOLERANCE_MS = 350L
         const val DEFAULT_RETRY_SEC = 5L
         const val MAX_RETRY_SEC = 3_600L
     }

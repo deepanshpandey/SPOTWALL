@@ -3,13 +3,15 @@ package app.spotwall.ui
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -26,7 +28,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -43,11 +46,9 @@ import kotlin.math.abs
 
 private const val RESUME_FOLLOW_MS = 3_000L
 
-private enum class LineStatus { Active, Past, Future, Plain }
-
 /**
- * Karaoke lyrics. Per-frame work is limited to the draw phase of the single active line:
- * the active index is a derived state, so composition only runs when the line changes.
+ * Karaoke lyrics. Every row has the same size at all times; only alpha and the draw-phase sweep change.
+ * That keeps the layout static, so the list can never jump because a row resized.
  */
 @Composable
 fun LyricsPane(
@@ -63,6 +64,8 @@ fun LyricsPane(
     }
     var following by remember { mutableStateOf(true) }
     var touches by remember { mutableIntStateOf(0) }
+    // The synced list starts with a header item that holds the intro dots.
+    val header = if (lyrics.synced) 1 else 0
 
     // Auto-follow pauses while the user browses and resumes 3 seconds after the last touch.
     LaunchedEffect(touches) {
@@ -72,7 +75,7 @@ fun LyricsPane(
         following = true
     }
     LaunchedEffect(active, following) {
-        if (following && active >= 0) listState.centerOn(active)
+        if (following && active >= 0) listState.centerOn(active + header)
     }
 
     BoxWithConstraints(
@@ -85,22 +88,22 @@ fun LyricsPane(
             }
         },
     ) {
+        // Equal padding top and bottom keeps "centered" exactly the middle of the viewport.
         val edge = maxHeight / 2
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(top = edge, bottom = edge, end = 8.dp),
+            contentPadding = PaddingValues(top = edge, bottom = edge),
         ) {
+            if (lyrics.synced) {
+                item(key = "intro") { IntroDots(lyrics.lines.first().startMs, clock, active < 0) }
+            }
             itemsIndexed(lyrics.lines, key = { i, _ -> i }) { index, line ->
                 val a = active
-                val status = when {
-                    !lyrics.synced -> LineStatus.Plain
-                    index == a -> LineStatus.Active
-                    index < a -> LineStatus.Past
-                    else -> LineStatus.Future
-                }
                 LyricRow(
                     line = line,
-                    status = status,
+                    isActive = lyrics.synced && index == a,
+                    isPast = lyrics.synced && index < a,
+                    plain = !lyrics.synced,
                     distance = if (a < 0) index + 1 else abs(index - a),
                     clock = clock,
                     fontSize = fontSize,
@@ -111,33 +114,58 @@ fun LyricsPane(
     }
 }
 
+/** Three dots that fill one by one while waiting for the first line, like Spotify's lyrics view. */
+@Composable
+private fun IntroDots(firstStartMs: Long, clock: PositionClock, visible: Boolean) {
+    val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(400), label = "introAlpha")
+    Canvas(
+        Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .graphicsLayer { this.alpha = alpha },
+    ) {
+        val progress = if (firstStartMs <= 0L) 1f else (clock.positionMs().toFloat() / firstStartMs).coerceIn(0f, 1f)
+        val radius = 6.dp.toPx()
+        val gap = 14.dp.toPx()
+        for (i in 0 until 3) {
+            val lit = ((progress * 3f) - i).coerceIn(0f, 1f)
+            val r = radius * (0.7f + 0.3f * lit)
+            drawCircle(
+                TextPrimary.copy(alpha = 0.28f + 0.72f * lit),
+                r,
+                Offset(radius + i * (radius * 2 + gap), size.height / 2f),
+            )
+        }
+    }
+}
+
 @Composable
 private fun LyricRow(
     line: LyricLine,
-    status: LineStatus,
+    isActive: Boolean,
+    isPast: Boolean,
+    plain: Boolean,
     distance: Int,
     clock: PositionClock,
     fontSize: TextUnit,
     onClick: (() -> Unit)?,
 ) {
-    val alphaTarget = when (status) {
-        LineStatus.Active -> 1f
-        LineStatus.Plain -> 0.92f
-        else -> (0.62f - 0.12f * (distance - 1)).coerceAtLeast(0.2f)
+    val alphaTarget = when {
+        isActive -> 1f
+        plain -> 0.9f
+        else -> (0.5f - 0.1f * (distance - 1)).coerceAtLeast(0.18f)
     }
-    val scaleTarget = if (status == LineStatus.Past || status == LineStatus.Future) 0.94f else 1f
-    val alpha by animateFloatAsState(alphaTarget, tween(450, easing = FastOutSlowInEasing), label = "lineAlpha")
-    val scale by animateFloatAsState(scaleTarget, tween(450, easing = FastOutSlowInEasing), label = "lineScale")
+    val alpha by animateFloatAsState(alphaTarget, tween(500, easing = FastOutSlowInEasing), label = "lineAlpha")
 
-    val progress: () -> Float = remember(line, status) {
-        when (status) {
-            LineStatus.Active -> {
+    val progress: () -> Float = remember(line, isActive, isPast, plain) {
+        when {
+            isActive -> {
                 { ((clock.positionMs() - line.startMs).toFloat() / line.sweepMs).coerceIn(0f, 1f) }
             }
-            LineStatus.Past, LineStatus.Plain -> {
+            isPast || plain -> {
                 { 1f }
             }
-            LineStatus.Future -> {
+            else -> {
                 { 0f }
             }
         }
@@ -155,13 +183,8 @@ private fun LyricRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(click)
-            .graphicsLayer {
-                this.alpha = alpha
-                scaleX = scale
-                scaleY = scale
-                transformOrigin = TransformOrigin(0f, 0.5f)
-            }
-            .padding(vertical = 10.dp, horizontal = 4.dp),
+            .graphicsLayer { this.alpha = alpha }
+            .padding(vertical = 12.dp),
     )
 }
 
@@ -169,11 +192,11 @@ private class LayoutHolder {
     var result: TextLayoutResult? = null
 }
 
-/** Muted text with a bright copy revealed left-to-right (line by line when wrapped) as [progress] grows. */
+/** Dim text with a bright copy revealed left-to-right (line by line when wrapped) as [progress] grows. */
 @Composable
 private fun KaraokeText(text: String, progress: () -> Float, fontSize: TextUnit, modifier: Modifier) {
     val holder = remember { LayoutHolder() }
-    val base = remember(fontSize) { lyricStyle(TextMuted, fontSize) }
+    val base = remember(fontSize) { lyricStyle(TextPrimary.copy(alpha = 0.55f), fontSize) }
     val fill = remember(fontSize) { lyricStyle(TextPrimary, fontSize) }
     Box(modifier) {
         BasicText(text, style = base)
@@ -210,20 +233,27 @@ private fun KaraokeText(text: String, progress: () -> Float, fontSize: TextUnit,
     }
 }
 
-private fun lyricStyle(color: androidx.compose.ui.graphics.Color, size: TextUnit) = TextStyle(
+private fun lyricStyle(color: Color, size: TextUnit) = TextStyle(
     color = color,
     fontSize = size,
     fontWeight = FontWeight.Bold,
-    lineHeight = size * 1.25f,
+    lineHeight = size * 1.22f,
 )
 
+/**
+ * Scrolls so the item's center lands on the viewport's center.
+ * Item offsets are measured from the content-padding line, so the target is the middle of
+ * [viewportStartOffset, viewportEndOffset], not viewportSize / 2.
+ */
 private suspend fun LazyListState.centerOn(index: Int) {
     var item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
     if (item == null) {
         scrollToItem(index)
         item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: return
     }
-    val viewportCenter = layoutInfo.viewportSize.height / 2f
-    val itemCenter = item.offset + item.size / 2f
-    animateScrollBy(itemCenter - viewportCenter, tween(650, easing = FastOutSlowInEasing))
+    val info = layoutInfo
+    val viewportCenter = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+    val delta = item.offset + item.size / 2f - viewportCenter
+    if (abs(delta) < 1f) return
+    animateScrollBy(delta, tween(600, easing = FastOutSlowInEasing))
 }

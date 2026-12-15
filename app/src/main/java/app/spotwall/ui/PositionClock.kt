@@ -18,10 +18,19 @@ class PositionClock(private val playback: StateFlow<PlaybackState>) {
     private val version = mutableIntStateOf(0)
     private val frame = mutableLongStateOf(0L)
 
+    private var lastTrack = ""
+    private var lastPos = 0L
+
+    /** Never steps backwards by a small amount while playing, so the active lyric line cannot flicker. */
     fun positionMs(): Long {
         version.intValue
         frame.longValue
-        return playback.value.positionAt(SystemClock.elapsedRealtime())
+        val s = playback.value
+        val p = s.positionAt(SystemClock.elapsedRealtime())
+        val out = if (s.trackId == lastTrack && s.isPlaying && p < lastPos && lastPos - p < BACKSTEP_MS) lastPos else p
+        lastTrack = s.trackId
+        lastPos = out
+        return out
     }
 
     suspend fun run() {
@@ -31,5 +40,9 @@ class PositionClock(private val playback: StateFlow<PlaybackState>) {
                 while (true) withFrameMillis { frame.longValue = it }
             }
         }
+    }
+
+    private companion object {
+        const val BACKSTEP_MS = 600L
     }
 }

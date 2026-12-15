@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import app.spotwall.auth.AuthRepository
 import app.spotwall.auth.Vault
 import app.spotwall.canvas.CanvasSource
+import app.spotwall.canvas.RemoteCanvasSource
 import app.spotwall.lyrics.Lyrics
 import app.spotwall.lyrics.LyricsRepository
 import app.spotwall.spotify.ConnectionIssue
@@ -43,8 +44,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val lyricsRepo = LyricsRepository()
     private val coverRepo = CoverRepository()
 
-    /** Swap for a real implementation to enable Canvas video; see [CanvasSource]. */
-    val canvasSource: CanvasSource = CanvasSource.Disabled
+    /** Enabled by CANVAS_API_URL in local.properties (must be https); see [CanvasSource]. */
+    private val canvasSource: CanvasSource =
+        BuildConfig.CANVAS_API_URL.takeIf { it.startsWith("https://") }?.let(::RemoteCanvasSource) ?: CanvasSource.Disabled
 
     val loggedIn: StateFlow<Boolean> = auth.loggedIn
     val isConfigured: Boolean get() = auth.isConfigured
@@ -68,6 +70,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _cover = MutableStateFlow<Cover?>(null)
     val cover: StateFlow<Cover?> = _cover.asStateFlow()
 
+    private val _canvas = MutableStateFlow<String?>(null)
+    val canvasUrl: StateFlow<String?> = _canvas.asStateFlow()
+
     private val _loginFailed = MutableStateFlow(false)
     val loginFailed: StateFlow<Boolean> = _loginFailed.asStateFlow()
 
@@ -89,6 +94,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val found = lyricsRepo.load(player.state.value)
                     _lyrics.value = if (found != null) LyricsUi.Ready(found) else LyricsUi.None
                 }
+            }
+        }
+        viewModelScope.launch {
+            track.map { it.trackId }.distinctUntilChanged().collectLatest { id ->
+                _canvas.value = null
+                if (id.isNotEmpty()) _canvas.value = canvasSource.videoUrl(id)
             }
         }
         viewModelScope.launch {

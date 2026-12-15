@@ -25,6 +25,19 @@ data class PlaybackState(
     }
 }
 
+/**
+ * Blends a fresh Spotify sample into the running estimate. Small disagreements (network jitter) are absorbed
+ * gradually so lyrics never step backwards; real seeks and track changes snap immediately.
+ */
+fun PlaybackState.reconciledWith(fresh: PlaybackState): PlaybackState {
+    if (fresh.trackId != trackId || !fresh.isPlaying || !isPlaying) return fresh
+    val error = fresh.progressMs - positionAt(fresh.sampledAtMs)
+    if (kotlin.math.abs(error) > SNAP_THRESHOLD_MS) return fresh
+    return fresh.copy(progressMs = fresh.progressMs - error * 3 / 4)
+}
+
+const val SNAP_THRESHOLD_MS = 1_500L
+
 enum class Repeat(val apiValue: String) {
     Off("off"), Context("context"), Track("track");
 
