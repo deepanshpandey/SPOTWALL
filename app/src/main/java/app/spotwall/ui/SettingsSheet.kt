@@ -95,6 +95,7 @@ class SheetActions(
     val onArtUncropped: (Boolean) -> Unit,
     val onGlow: (Boolean) -> Unit,
     val onAccent: (Boolean) -> Unit,
+    val onCanvasAccentShift: (Boolean) -> Unit,
     val onAwake: (Boolean) -> Unit,
     val onAutoHide: (Boolean) -> Unit,
     val onShadows: (Boolean) -> Unit,
@@ -128,6 +129,7 @@ fun SettingsSheet(
     appFontMessage: String,
     lyricsFontMessage: String,
     accent: Color,
+    canvasActive: Boolean,
     actions: SheetActions,
 ) {
     // The cover's accent can be dark on light covers; on dark glass it must always read as a bright color.
@@ -185,6 +187,13 @@ fun SettingsSheet(
                         canvasUrl = settings.canvasUrl,
                         accent = tint,
                         actions = actions,
+                    )
+                    Divider()
+                    SwitchRow(
+                        "Shifting accent while Canvas plays",
+                        if (canvasActive) "Canvas is active — accent colour cycles through the spectrum"
+                        else "Slowly cycles the glow and background accent when a Canvas video is playing",
+                        settings.canvasAccentShift, tint, actions.onCanvasAccentShift,
                     )
                 }
 

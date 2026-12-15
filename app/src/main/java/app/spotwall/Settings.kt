@@ -26,6 +26,8 @@ data class SettingsState(
     val artUncropped: Boolean = false,
     val glow: Boolean = true,
     val accentTint: Boolean = true,
+    /** While a Canvas video is playing, slowly cycle the accent colour's hue so the glow shifts through the spectrum. */
+    val canvasAccentShift: Boolean = false,
     val keepAwake: Boolean = true,
     val autoHide: Boolean = true,
     val shadows: Boolean = true,
@@ -66,6 +68,7 @@ class Settings(context: Context) {
             artUncropped = prefs.getBoolean(ART_UNCROPPED, false),
             glow = prefs.getBoolean(GLOW, true),
             accentTint = prefs.getBoolean(ACCENT, true),
+            canvasAccentShift = prefs.getBoolean(CANVAS_ACCENT_SHIFT, false),
             keepAwake = prefs.getBoolean(AWAKE, true),
             autoHide = prefs.getBoolean(AUTOHIDE, true),
             shadows = prefs.getBoolean(SHADOWS, true),
@@ -90,6 +93,7 @@ class Settings(context: Context) {
     fun setArtUncropped(v: Boolean) = update({ copy(artUncropped = v) }) { putBoolean(ART_UNCROPPED, v) }
     fun setGlow(v: Boolean) = update({ copy(glow = v) }) { putBoolean(GLOW, v) }
     fun setAccentTint(v: Boolean) = update({ copy(accentTint = v) }) { putBoolean(ACCENT, v) }
+    fun setCanvasAccentShift(v: Boolean) = update({ copy(canvasAccentShift = v) }) { putBoolean(CANVAS_ACCENT_SHIFT, v) }
     fun setAppFont(v: String) = update({ copy(appFont = v) }) { putString(APP_FONT, v) }
     fun setLyricsFont(v: String) = update({ copy(lyricsFont = v) }) { putString(LYRICS_FONT, v) }
     fun setSeenIntro(v: Boolean) = update({ copy(seenIntro = v) }) { putBoolean(SEEN_INTRO, v) }
@@ -120,6 +124,7 @@ class Settings(context: Context) {
         const val ART_UNCROPPED = "art_uncropped"
         const val GLOW = "glow"
         const val ACCENT = "accent"
+        const val CANVAS_ACCENT_SHIFT = "canvas_accent_shift"
         const val AWAKE = "awake"
         const val AUTOHIDE = "autohide"
         const val SHADOWS = "shadows"
