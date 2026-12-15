@@ -112,6 +112,7 @@ class SheetActions(
     val onPasteSession: (String) -> Boolean,
     val onShowIntro: () -> Unit,
     val onLogout: () -> Unit,
+    val onOpenSettings: () -> Unit,
     val onClose: () -> Unit,
 )
 
@@ -174,68 +175,21 @@ fun SettingsSheet(
                             .size(width = 40.dp, height = 4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.22f)),
                     )
                 }
-                Header(actions.onClose)
+                Header("Quick settings", actions.onClose)
+                Spacer(Modifier.height(10.dp))
+                Card { MoreRow("All settings", "Canvas source, fonts, display, lyrics sources and more", actions.onOpenSettings) }
 
                 Group("Canvas")
                 Card {
                     SwitchRow("Canvas video", "Looping artist video behind the player", settings.canvasEnabled, tint, actions.onCanvas)
                     Divider()
-                    StatusLine(canvasStatus, statusColor)
-                    Divider()
-                    CanvasSourcePicker(
-                        useService = settings.canvasUseService,
-                        hasSession = hasSession,
-                        canvasUrl = settings.canvasUrl,
-                        accent = tint,
-                        actions = actions,
-                    )
-                }
-
-                // These two only change the landscape layout, and say so, but stay visible in portrait so they can be found.
-                run {
-                    Group("Advanced Canvas")
-                    Card {
-                        SwitchRow(
-                            "Full-screen canvas",
-                            "Landscape: spread the Canvas video over the whole screen, behind the lyrics",
-                            settings.canvasFullscreen, tint, actions.onCanvasFullscreen,
-                        )
-                        AnimatedVisibility(
-                            settings.canvasFullscreen,
-                            enter = expandVertically(tween(220)) + fadeIn(),
-                            exit = shrinkVertically(tween(180)) + fadeOut(),
-                        ) {
-                            Column {
-                                Divider()
-                                SwitchRow(
-                                    "Lyrics veil",
-                                    "A soft dark gradient behind the lyrics so they stay readable over the video",
-                                    settings.canvasLyricsShadow, tint, actions.onCanvasLyricsShadow,
-                                )
-                                Divider()
-                                YOffsetRow(settings.canvasYOffset, tint, actions.onCanvasYOffset)
-                            }
-                        }
-                    }
-                }
-
-                Group("Advanced lyrics")
-                Card {
                     SwitchRow(
-                        "Spotify lyrics",
-                        "Use Spotify's own synced lyrics first. LRCLIB stays as the fallback when Spotify has none",
-                        settings.spotifyLyrics, tint, actions.onSpotifyLyrics,
+                        "Uncropped album art",
+                        "The whole cover as a clean card. Turns the Canvas video off while on",
+                        settings.artUncropped, tint, actions.onArtUncropped,
                     )
-                    AnimatedVisibility(
-                        settings.spotifyLyrics,
-                        enter = expandVertically(tween(220)) + fadeIn(),
-                        exit = shrinkVertically(tween(180)) + fadeOut(),
-                    ) {
-                        Column {
-                            Divider()
-                            LyricsSourceBlock(settings.lyricsUseService, hasSession, settings.lyricsUrl, actions)
-                        }
-                    }
+                    Divider()
+                    StatusLine(canvasStatus, statusColor)
                 }
 
                 Group("Lyrics")
@@ -251,15 +205,6 @@ fun SettingsSheet(
                     ) { actions.onScale(SettingsState.SCALE_MIN + it * (SettingsState.SCALE_MAX - SettingsState.SCALE_MIN)) }
                 }
 
-                Group("Fonts")
-                Card {
-                    Hint("Open fonts.google.com, pick a font, then paste the page link (or just the font's name). It is downloaded once and kept on this device.")
-                    Divider()
-                    FontField("App font", settings.appFont, appFontMessage, tint, actions.onAppFont)
-                    Divider()
-                    FontField("Lyrics font", settings.lyricsFont, lyricsFontMessage, tint, actions.onLyricsFont)
-                }
-
                 Group("Playback")
                 Card {
                     if (volume != null) {
@@ -269,30 +214,6 @@ fun SettingsSheet(
                     }
                 }
 
-                Group("Display")
-                Card {
-                    SwitchRow("Always dark theme", "Keep light covers dark, with a deeper accent picked from the cover's darker colours", settings.forceDark, tint, actions.onForceDark)
-                    Divider()
-                    SwitchRow("Hide controls when idle", "Fade to title, artist and the seek bar; touch to bring them back", settings.autoHide, tint, actions.onAutoHide)
-                    Divider()
-                    SwitchRow("Shadows behind controls", "A faint halo that keeps text and icons readable on any picture", settings.shadows, tint, actions.onShadows)
-                    Divider()
-                    SwitchRow("Keep screen on", "For a desk or wall display", settings.keepAwake, tint, actions.onAwake)
-                    Divider()
-                    SwitchRow(
-                        "Uncropped album art",
-                        "Show the whole cover as a clean card, like any music player. Turns the Canvas video off while on",
-                        settings.artUncropped, tint, actions.onArtUncropped,
-                    )
-                }
-
-                Group("About")
-                Card {
-                    AboutRows(actions.onShowIntro)
-                }
-
-                Spacer(Modifier.height(20.dp))
-                Button("Log out of Spotify", primary = false, danger = true, modifier = Modifier.fillMaxWidth(), onClick = actions.onLogout)
                 Spacer(Modifier.height(14.dp))
                 Hint("Long-press anywhere to open this. Keys: Space play, L lyrics, Q queue, F fullscreen, V canvas, S settings.")
             }
@@ -300,11 +221,215 @@ fun SettingsSheet(
     }
 }
 
+/**
+ * The full settings page: everything, in sections, on its own screen. The long-press sheet keeps only what people
+ * change on the fly and links here. A centred column keeps it readable on a tablet.
+ */
 @Composable
-private fun Header(onClose: () -> Unit) {
+fun SettingsScreen(
+    visible: Boolean,
+    settings: SettingsState,
+    canvasStatus: String,
+    statusColor: Color,
+    volume: Int?,
+    hasSession: Boolean,
+    appFontMessage: String,
+    lyricsFontMessage: String,
+    accent: Color,
+    actions: SheetActions,
+    onBack: () -> Unit,
+) {
+    val tint = if (accent.luminance() < 0.45f) lerp(accent, Color.White, 0.55f) else accent
+    AnimatedVisibility(
+        visible,
+        enter = fadeIn(tween(200)) + slideInVertically(tween(260)) { it / 14 },
+        exit = fadeOut(tween(160)),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(Color(0xFF212329), Color(0xFF0E1013))))
+                .background(Brush.radialGradient(listOf(tint.copy(alpha = 0.14f), Color.Transparent), center = Offset(0f, 0f), radius = 1100f))
+                // Swallow touches so nothing underneath reacts, and long-press cannot reopen the sheet.
+                .pointerInput(Unit) { detectTapGestures { } },
+        ) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                PageBar("Settings", "Changes apply instantly", onBack)
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                    Column(
+                        Modifier
+                            .widthIn(max = 680.dp)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = 32.dp),
+                    ) {
+                        Group("Canvas")
+                        Card {
+                            SwitchRow("Canvas video", "Looping artist video behind the player", settings.canvasEnabled, tint, actions.onCanvas)
+                            Divider()
+                            StatusLine(canvasStatus, statusColor)
+                            Divider()
+                            CanvasSourcePicker(
+                                useService = settings.canvasUseService,
+                                hasSession = hasSession,
+                                canvasUrl = settings.canvasUrl,
+                                accent = tint,
+                                actions = actions,
+                            )
+                        }
+
+                        // These two only change the landscape layout, and say so, but stay visible in portrait so they can be found.
+                        run {
+                            Group("Advanced Canvas")
+                            Card {
+                                SwitchRow(
+                                    "Full-screen canvas",
+                                    "Landscape: spread the Canvas video over the whole screen, behind the lyrics",
+                                    settings.canvasFullscreen, tint, actions.onCanvasFullscreen,
+                                )
+                                AnimatedVisibility(
+                                    settings.canvasFullscreen,
+                                    enter = expandVertically(tween(220)) + fadeIn(),
+                                    exit = shrinkVertically(tween(180)) + fadeOut(),
+                                ) {
+                                    Column {
+                                        Divider()
+                                        SwitchRow(
+                                            "Lyrics veil",
+                                            "A soft dark gradient behind the lyrics so they stay readable over the video",
+                                            settings.canvasLyricsShadow, tint, actions.onCanvasLyricsShadow,
+                                        )
+                                        Divider()
+                                        YOffsetRow(settings.canvasYOffset, tint, actions.onCanvasYOffset)
+                                    }
+                                }
+                            }
+                        }
+
+                        Group("Advanced lyrics")
+                        Card {
+                            SwitchRow(
+                                "Spotify lyrics",
+                                "Use Spotify's own synced lyrics first. LRCLIB stays as the fallback when Spotify has none",
+                                settings.spotifyLyrics, tint, actions.onSpotifyLyrics,
+                            )
+                            AnimatedVisibility(
+                                settings.spotifyLyrics,
+                                enter = expandVertically(tween(220)) + fadeIn(),
+                                exit = shrinkVertically(tween(180)) + fadeOut(),
+                            ) {
+                                Column {
+                                    Divider()
+                                    LyricsSourceBlock(settings.lyricsUseService, hasSession, settings.lyricsUrl, actions)
+                                }
+                            }
+                        }
+
+                        Group("Lyrics")
+                        Card {
+                            SwitchRow("Glow on current line", "A soft halo around the line being sung", settings.glow, tint, actions.onGlow)
+                            Divider()
+                            SwitchRow("Accent from album art", "Tint the glow and background with the cover's color", settings.accentTint, tint, actions.onAccent)
+                            Divider()
+                            SliderRow(
+                                "Text size", "${(settings.lyricsScale * 100).toInt()}%",
+                                ((settings.lyricsScale - SettingsState.SCALE_MIN) / (SettingsState.SCALE_MAX - SettingsState.SCALE_MIN)).coerceIn(0f, 1f),
+                                tint,
+                            ) { actions.onScale(SettingsState.SCALE_MIN + it * (SettingsState.SCALE_MAX - SettingsState.SCALE_MIN)) }
+                        }
+
+                        Group("Fonts")
+                        Card {
+                            Hint("Open fonts.google.com, pick a font, then paste the page link (or just the font's name). It is downloaded once and kept on this device.")
+                            Divider()
+                            FontField("App font", settings.appFont, appFontMessage, tint, actions.onAppFont)
+                            Divider()
+                            FontField("Lyrics font", settings.lyricsFont, lyricsFontMessage, tint, actions.onLyricsFont)
+                        }
+
+                        Group("Playback")
+                        Card {
+                            if (volume != null) {
+                                SliderRow("Spotify volume", "$volume%", volume / 100f, tint) { actions.onVolume((it * 100).toInt()) }
+                            } else {
+                                Hint("Volume can't be changed remotely on this device.")
+                            }
+                        }
+
+                        Group("Display")
+                        Card {
+                            SwitchRow("Always dark theme", "Keep light covers dark, with a deeper accent picked from the cover's darker colours", settings.forceDark, tint, actions.onForceDark)
+                            Divider()
+                            SwitchRow("Hide controls when idle", "Fade to title, artist and the seek bar; touch to bring them back", settings.autoHide, tint, actions.onAutoHide)
+                            Divider()
+                            SwitchRow("Shadows behind controls", "A faint halo that keeps text and icons readable on any picture", settings.shadows, tint, actions.onShadows)
+                            Divider()
+                            SwitchRow("Keep screen on", "For a desk or wall display", settings.keepAwake, tint, actions.onAwake)
+                            Divider()
+                            SwitchRow(
+                                "Uncropped album art",
+                                "Show the whole cover as a clean card, like any music player. Turns the Canvas video off while on",
+                                settings.artUncropped, tint, actions.onArtUncropped,
+                            )
+                        }
+
+                        Group("About")
+                        Card {
+                            AboutRows(actions.onShowIntro)
+                        }
+
+                        Spacer(Modifier.height(20.dp))
+                        Button("Log out of Spotify", primary = false, danger = true, modifier = Modifier.fillMaxWidth(), onClick = actions.onLogout)
+                        Spacer(Modifier.height(14.dp))
+                        Hint("Long-press anywhere for quick settings. Keys: Space play, L lyrics, Q queue, F fullscreen, V canvas, S settings.")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Top bar of the full settings page: a back button, the title and a one-line note. */
+@Composable
+private fun PageBar(title: String, subtitle: String, onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.10f))
+                .clickableNoRipple(onBack)
+                .semantics { contentDescription = "Back" },
+            contentAlignment = Alignment.Center,
+        ) {
+            BasicText("\u2039", style = TextStyle(Text0, 28.sp, FontWeight.Medium))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column {
+            BasicText(title, style = TextStyle(Text0, 26.sp, FontWeight.Bold, letterSpacing = (-0.5).sp))
+            BasicText(subtitle, style = TextStyle(Text2, 12.sp))
+        }
+    }
+}
+
+/** A tappable row with a chevron, used to open the full settings page. */
+@Composable
+private fun MoreRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickableNoRipple(onClick).padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            BasicText(title, style = TextStyle(Text0, 15.sp, FontWeight.Medium))
+            BasicText(subtitle, style = TextStyle(Text2, 12.sp, lineHeight = 17.sp))
+        }
+        BasicText("\u203A", style = TextStyle(Text2, 22.sp))
+    }
+}
+
+@Composable
+private fun Header(title: String, onClose: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            BasicText("Settings", style = TextStyle(Text0, 26.sp, FontWeight.Bold, letterSpacing = (-0.5).sp))
+            BasicText(title, style = TextStyle(Text0, 26.sp, FontWeight.Bold, letterSpacing = (-0.5).sp))
             BasicText("Changes apply instantly", style = TextStyle(Text2, 12.sp))
         }
         Box(

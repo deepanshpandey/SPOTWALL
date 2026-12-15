@@ -127,6 +127,7 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
     var panel by remember { mutableStateOf(Panel.Lyrics) }
     var immersive by remember { mutableStateOf(false) }
     var sheetOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
     val hasSession by vm.hasCanvasSession.collectAsStateWithLifecycle()
     var failedUrl by remember { mutableStateOf<String?>(null) }
     // No lyrics for this song, or the lyrics panel is hidden: the picture takes the whole screen and the player
@@ -154,9 +155,9 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
     // seek bar glide down to the bottom edge. Any touch brings everything back.
     var calm by remember { mutableStateOf(false) }
     var poke by remember { mutableIntStateOf(0) }
-    LaunchedEffect(poke, modes.isPlaying, sheetOpen, settings.autoHide, track.trackId) {
+    LaunchedEffect(poke, modes.isPlaying, sheetOpen, settingsOpen, settings.autoHide, track.trackId) {
         calm = false
-        if (settings.autoHide && modes.isPlaying && !sheetOpen && track.trackId.isNotEmpty()) {
+        if (settings.autoHide && modes.isPlaying && !sheetOpen && !settingsOpen && track.trackId.isNotEmpty()) {
             delay(IDLE_MS)
             calm = true
         }
@@ -181,7 +182,13 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
 
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    BackHandler(enabled = sheetOpen || immersive) { if (sheetOpen) sheetOpen = false else immersive = false }
+    BackHandler(enabled = settingsOpen || sheetOpen || immersive) {
+        when {
+            settingsOpen -> settingsOpen = false
+            sheetOpen -> sheetOpen = false
+            else -> immersive = false
+        }
+    }
 
     val windowSize = LocalWindowInfo.current.containerSize
     val landscape = windowSize.width >= windowSize.height
@@ -203,6 +210,7 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
     }
 
     val statusText = when {
+        settings.artUncropped && settings.canvasEnabled -> "Uncropped album art is on, so the Canvas video is not shown."
         canvasStatus == CanvasStatus.Playing && canvasUrl != null && canvasUrl == failedUrl ->
             "This video could not be played, showing cover art."
         else -> when (canvasStatus) {
@@ -217,6 +225,7 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
     }
 
     val statusColor = when {
+        settings.artUncropped && settings.canvasEnabled -> Color(0xFF9CA3AF)
         canvasStatus == CanvasStatus.Playing && canvasUrl != null && canvasUrl == failedUrl -> Color(0xFFF87171)
         canvasStatus == CanvasStatus.Playing -> Color(0xFF4ADE80)
         canvasStatus == CanvasStatus.Searching -> Color(0xFFFBBF24)
@@ -230,7 +239,7 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
             .background(DefaultLook.bgDeep)
             .focusRequester(focus)
             .focusable()
-            .longPress(enabled = !sheetOpen) { sheetOpen = true }
+            .longPress(enabled = !sheetOpen && !settingsOpen) { sheetOpen = true }
             .pointerInput(Unit) {
                 // Watches every touch (without consuming) to restart the idle timer.
                 var last = 0L
@@ -251,8 +260,8 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
                     Key.Q -> { toggle(Panel.Queue); true }
                     Key.F -> { immersive = !immersive; true }
                     Key.V -> { vm.settings.setCanvasEnabled(!settings.canvasEnabled); true }
-                    Key.S -> { sheetOpen = !sheetOpen; true }
-                    Key.Escape -> if (sheetOpen) { sheetOpen = false; true } else if (immersive) { immersive = false; true } else false
+                    Key.S -> { if (!settingsOpen) sheetOpen = !sheetOpen; true }
+                    Key.Escape -> if (settingsOpen) { settingsOpen = false; true } else if (sheetOpen) { sheetOpen = false; true } else if (immersive) { immersive = false; true } else false
                     else -> false
                 }
             },
@@ -278,6 +287,18 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
                 val seekFromLyrics: (Long) -> Unit = { ms -> if (android.os.SystemClock.uptimeMillis() - wokeAt > WAKE_GUARD_MS) vm.seek(ms) }
                 val right: @Composable () -> Unit = { RightPane(vm, panel, lyrics, queue, clock, settings.lyricsScale, glow, seekFromLyrics, if (landscape) 40.dp else 72.dp) }
                 val art = cover?.image
+                // Volume sits at the top left and fades with the other controls when idle (a wake touch never changes it).
+                if (volume != null) {
+                    VolumeControl(
+                        percent = volume!!,
+                        onChange = vm::setVolume,
+                        enabled = { calmP < 0.5f && android.os.SystemClock.uptimeMillis() - wokeAt > WAKE_GUARD_MS },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = if (landscape) 40.dp else 24.dp, top = if (landscape) 24.dp else 12.dp)
+                            .graphicsLayer { alpha = 1f - calmProgress() },
+                    )
+                }
                 if (landscape) {
                     Row(
                         Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 28.dp),
@@ -372,8 +393,9 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
                 },
                 onSignOut = vm::clearCanvasSession,
                 onPasteSession = vm::saveCanvasSession,
-                onShowIntro = { sheetOpen = false; onShowIntro() },
-                onLogout = { sheetOpen = false; onLogout() },
+                onShowIntro = { sheetOpen = false; settingsOpen = false; onShowIntro() },
+                onLogout = { sheetOpen = false; settingsOpen = false; onLogout() },
+                onOpenSettings = { sheetOpen = false; settingsOpen = true },
                 onClose = { sheetOpen = false },
             )
         }
@@ -389,6 +411,19 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
             lyricsFontMessage = fontMessages.lyrics,
             accent = glowColor,
             actions = sheetActions,
+        )
+        SettingsScreen(
+            visible = settingsOpen,
+            settings = settings,
+            canvasStatus = statusText,
+            statusColor = statusColor,
+            volume = volume,
+            hasSession = hasSession,
+            appFontMessage = fontMessages.app,
+            lyricsFontMessage = fontMessages.lyrics,
+            accent = glowColor,
+            actions = sheetActions,
+            onBack = { settingsOpen = false },
         )
 
     }

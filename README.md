@@ -60,7 +60,7 @@ It also works in portrait:
 - **Apple Music-style controls.** Double-triangle rewind and fast-forward, bold rounded pause, press feedback, and a seek bar that thickens as you drag.
 - **Idle mode.** After a few seconds without a touch, the controls fade away and the title, artist and seek bar glide down to the bottom edge. The first touch only wakes the screen.
 - **Queue panel**, shuffle and repeat, explicit badge, and a live equalizer badge.
-- **Quick settings on long press.** Canvas, glow, accent tint, text size, Spotify volume, idle-hide, shadows, keep-screen-on, and logout.
+- **Quick settings on long press, a full Settings page for the rest.** The long-press sheet keeps what you change on the fly (Canvas on/off, glow, accent tint, text size, volume, uncropped art). **All settings** opens a dedicated page with everything: Canvas source, advanced Canvas and lyrics sources, fonts, display options, guides, and logout.
 - **Private by design.** PKCE login (no client secret in the app) and secrets stored with an Android Keystore key.
 
 ## Requirements
@@ -126,7 +126,8 @@ Without `keystore.properties` the release APK is unsigned and Android will refus
 
 | Action | How |
 | --- | --- |
-| Open settings | Long-press anywhere (or press `S`) |
+| Quick settings | Long-press anywhere (or press `S`) |
+| All settings | Long-press, then **All settings** |
 | Seek | Tap or drag the seek bar, or tap a lyric line |
 | Show or hide lyrics / queue | The quote and queue buttons (or `L` / `Q`) |
 | Hide lyrics, full-screen picture | Tap the active lyrics button again (or `F`) |
@@ -143,7 +144,7 @@ Treat `sp_dc` like a password, and keep this feature to personal use: it may con
 
 ## Alternate lyrics
 
-Lyrics come from LRCLIB by default. Settings → **Advanced lyrics** can also use Spotify's own synced lyrics, again unofficial and optional, from your session cookie or from a service you host. The steps, the trade-offs and a community-hosted instance are in **[LYRICS.md](LYRICS.md)**.
+Lyrics come from LRCLIB by default. Settings (long-press → **All settings**) → **Advanced lyrics** can also use Spotify's own synced lyrics, again unofficial and optional, from your session cookie or from a service you host. The steps, the trade-offs and a community-hosted instance are in **[LYRICS.md](LYRICS.md)**.
 
 ## How it works
 

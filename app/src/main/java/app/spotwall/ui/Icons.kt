@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.Dp
 enum class Glyph(val filled: Boolean) {
     Play(true), Pause(true), Next(true), Previous(true), Quote(true),
     Shuffle(false), Repeat(false), RepeatOne(false), Queue(false), Lyrics(false),
-    Close(false), ChevronDown(false),
+    Close(false), ChevronDown(false), Volume(false),
 }
 
 /** Vector glyphs drawn on a 24-unit grid. No icon library or image assets are needed. */
@@ -91,6 +91,12 @@ private fun buildPath(g: Glyph): Path = Path().apply {
                 cubicTo(x0 + 3.2f, 15.6f, x0 + 4.2f, 14.6f, x0 + 4.4f, 13.4f)
                 lineTo(x0, 13.4f); close()
             }
+        }
+        Glyph.Volume -> {
+            // Speaker body, then two sound waves.
+            moveTo(3.5f, 9.6f); lineTo(7.4f, 9.6f); lineTo(12f, 5.6f); lineTo(12f, 18.4f); lineTo(7.4f, 14.4f); lineTo(3.5f, 14.4f); close()
+            moveTo(15.2f, 9.2f); cubicTo(16.6f, 10.6f, 16.6f, 13.4f, 15.2f, 14.8f)
+            moveTo(17.8f, 6.6f); cubicTo(20.9f, 9.7f, 20.9f, 14.3f, 17.8f, 17.4f)
         }
         Glyph.Close -> {
             moveTo(6.5f, 6.5f); lineTo(17.5f, 17.5f)

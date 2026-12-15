@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.spotwall.spotify.Modes
 import app.spotwall.spotify.Repeat
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @Composable
@@ -202,6 +204,71 @@ fun ProgressBar(
             }
             BasicText(elapsed, style = timeStyle)
             BasicText(remaining, style = timeStyle)
+        }
+    }
+}
+
+/**
+ * Speaker icon plus a slim slider, like the seek bar's look. [enabled] is asked when a touch starts, so a touch that
+ * only wakes the faded-out screen does not also change the volume.
+ */
+@Composable
+fun VolumeControl(
+    percent: Int,
+    onChange: (Int) -> Unit,
+    enabled: () -> Boolean,
+    modifier: Modifier = Modifier,
+) {
+    var drag by remember { mutableFloatStateOf(-1f) }
+    val grow by animateFloatAsState(if (drag >= 0f) 1f else 0f, spring(stiffness = 600f), label = "volGrow")
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        GlyphIcon(Glyph.Volume, 22.dp, { TextPrimary })
+        Box(Modifier.padding(start = 10.dp).width(112.dp).height(32.dp)) {
+            if (SoftShadowSupported && Ink.shadowsOn) {
+                Canvas(Modifier.matchParentSize().softBlur(9.dp)) {
+                    val cloudH = 12.dp.toPx()
+                    drawRoundRect(
+                        Ink.shadow,
+                        Offset(-8.dp.toPx(), (size.height - cloudH) / 2f + 2.dp.toPx()),
+                        Size(size.width + 16.dp.toPx(), cloudH),
+                        CornerRadius(cloudH / 2f),
+                    )
+                }
+            }
+            Canvas(
+                Modifier
+                    .matchParentSize()
+                    .semantics { contentDescription = "Volume" }
+                    .pointerInput(Unit) {
+                        detectTapGestures { o ->
+                            if (enabled()) onChange((o.x / size.width * 100f).coerceIn(0f, 100f).roundToInt())
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        var allowed = false
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                allowed = enabled()
+                                if (allowed) drag = (it.x / size.width).coerceIn(0f, 1f)
+                            },
+                            onDragEnd = { drag = -1f },
+                            onDragCancel = { drag = -1f },
+                        ) { change, _ ->
+                            if (allowed) {
+                                drag = (change.position.x / size.width).coerceIn(0f, 1f)
+                                onChange((drag * 100f).roundToInt())
+                            }
+                        }
+                    },
+            ) {
+                val barH = (3f + 3f * grow).dp.toPx()
+                val top = (size.height - barH) / 2f
+                val r = CornerRadius(barH / 2f)
+                drawRoundRect(TextPrimary.copy(alpha = 0.20f), Offset(0f, top), Size(size.width, barH), r)
+                val f = if (drag >= 0f) drag else percent / 100f
+                drawRoundRect(TextPrimary, Offset(0f, top), Size(size.width * f, barH), r)
+                if (drag >= 0f) drawCircle(TextPrimary, 6.dp.toPx(), Offset(size.width * f, size.height / 2f))
+            }
         }
     }
 }
