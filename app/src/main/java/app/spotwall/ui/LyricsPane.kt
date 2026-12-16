@@ -50,7 +50,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalDensity
@@ -336,7 +335,6 @@ private class GlowLayers(
 private fun DrawScope.drawWordGlow(
     layout: TextLayoutResult,
     words: List<IntRange>,
-    wordLayouts: List<TextLayoutResult>,
     state: WordGlowState,
     glow: Color,
     fontPx: Float,
@@ -361,11 +359,18 @@ private fun DrawScope.drawWordGlow(
                 val a = state.alpha[i]
                 if (a < 0.01f) continue
                 val bbox = wordBounds(layout, words[i]) ?: continue
-                if (bbox.top < rowTop) rowTop = bbox.top
-                if (bbox.bottom > rowBottom) rowBottom = bbox.bottom
-                // The word is drawn on its own, so its halo is not clipped to the word box and never
-                // catches a neighbouring word.
-                drawText(wordLayouts[i], color = glow.copy(alpha = a), topLeft = Offset(bbox.left, bbox.top))
+                val line = layout.getLineForOffset(words[i].first)
+                val lineTop = layout.getLineTop(line)
+                val lineBottom = layout.getLineBottom(line)
+                if (lineTop < rowTop) rowTop = lineTop
+                if (lineBottom > rowBottom) rowBottom = lineBottom
+                // The word comes from the very same layout as the visible line, so mixed scripts (Devanagari next to
+                // Latin) line up exactly. A tight box keeps neighbouring words out; the blur happens afterwards,
+                // so the halo itself is not cut off by the box.
+                val m = fontPx * 0.05f
+                clipRect(bbox.left - m, lineTop - fontPx * 0.12f, bbox.right + m, lineBottom + fontPx * 0.12f) {
+                    drawText(layout, color = glow.copy(alpha = a))
+                }
             }
         }
     }
@@ -385,13 +390,36 @@ private fun DrawScope.drawWordGlow(
     layers.cutOut.record(this, layoutDirection, bounds) {
         drawLayer(layers.tight)
         drawLayer(layers.wide)
-        // DstIn keeps only the band around the lit words' row; everything else in the layer is erased.
-        val maskTop = (pad + rowTop - wideR).coerceAtLeast(0f)
-        val maskBottom = (pad + rowBottom + wideR).coerceAtMost(bounds.height.toFloat())
+        // Keep the halo to the lit words' own row: it fades out just above and below it, so it never lights the
+        // neighbouring lines.
+        val fade = fontPx * 0.35f
+        val top = pad + rowTop
+        val bottom = pad + rowBottom
+        val h = bounds.height.toFloat()
+        val y0 = (top - fade).coerceAtLeast(0f)
+        val y3 = (bottom + fade).coerceAtMost(h)
+        val span = (y3 - y0).coerceAtLeast(1f)
+        fun at(y: Float) = ((y - y0) / span).coerceIn(0f, 1f)
         drawRect(
-            Color.White,
-            Offset(0f, maskTop),
-            Size(bounds.width.toFloat(), (maskBottom - maskTop).coerceAtLeast(0f)),
+            Brush.verticalGradient(
+                0f to Color.Transparent,
+                at(top + fontPx * 0.05f) to Color.Black,
+                at(bottom - fontPx * 0.05f) to Color.Black,
+                1f to Color.Transparent,
+                startY = y0, endY = y3,
+            ),
+            Offset(0f, y0), Size(bounds.width.toFloat(), y3 - y0),
+            blendMode = BlendMode.DstIn,
+        )
+        // Nothing survives outside the band.
+        drawRect(Color.Transparent, Offset.Zero, Size(bounds.width.toFloat(), y0), blendMode = BlendMode.DstIn)
+        drawRect(Color.Transparent, Offset(0f, y3), Size(bounds.width.toFloat(), h - y3), blendMode = BlendMode.DstIn)
+        // The picture sits to the left of the lyrics: let the halo die out toward it instead of washing over it.
+        drawRect(
+            Brush.horizontalGradient(
+                0f to Color.Transparent, 1f to Color.Black,
+                startX = pad - fontPx * 0.1f, endX = pad + fontPx * 0.7f,
+            ),
             blendMode = BlendMode.DstIn,
         )
         translate(pad.toFloat(), pad.toFloat()) {
@@ -431,12 +459,6 @@ private fun KaraokeText(
     // Word glow state — reset whenever the active line changes (text changes).
     val wordList  = remember(text) { wordRanges(text) }
     val glowState = remember(text) { WordGlowState(wordList.size) }
-    // Each word measured on its own, for the glow halo (see drawWordGlow).
-    val measurer = rememberTextMeasurer()
-    val wordLayouts = remember(text, fill) {
-        wordList.map { measurer.measure(text.substring(it.first, it.last + 1), fill) }
-    }
-
     val glowModifier: Modifier = if (softGlow && phase == Phase.Singing) {
         val layers = GlowLayers(rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer())
         Modifier.drawWithContent {
@@ -457,7 +479,7 @@ private fun KaraokeText(
                         cursor += share
                     }
                     glowState.tick(p, windows)
-                    drawWordGlow(layout, wordList, wordLayouts, glowState, glow, fontPx, layers)
+                    drawWordGlow(layout, wordList, glowState, glow, fontPx, layers)
                 }
             }
             drawContent()

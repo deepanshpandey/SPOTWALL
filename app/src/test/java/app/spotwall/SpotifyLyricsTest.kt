@@ -69,3 +69,29 @@ class SpotifyLyricsTest {
         assertNull(cleanLyricsUrl("http://host.example"))
     }
 }
+
+class AmbientLoopTest {
+    @org.junit.Test
+    fun frameFollowsThePlayerPositionAndWraps() {
+        // 8 s loop, 8 frames: one per second.
+        org.junit.Assert.assertEquals(0, app.spotwall.ui.loopFrameIndex(0, 8_000, 8))
+        org.junit.Assert.assertEquals(3, app.spotwall.ui.loopFrameIndex(3_400, 8_000, 8))
+        org.junit.Assert.assertEquals(7, app.spotwall.ui.loopFrameIndex(7_999, 8_000, 8))
+        org.junit.Assert.assertEquals(2, app.spotwall.ui.loopFrameIndex(18_100, 8_000, 8)) // third time round
+    }
+
+    @org.junit.Test
+    fun badInputsStayInRange() {
+        org.junit.Assert.assertEquals(0, app.spotwall.ui.loopFrameIndex(-5, 8_000, 8))
+        org.junit.Assert.assertEquals(0, app.spotwall.ui.loopFrameIndex(1_000, 0, 8))
+        org.junit.Assert.assertEquals(0, app.spotwall.ui.loopFrameIndex(1_000, 8_000, 0))
+    }
+
+    @org.junit.Test
+    fun frameCountIsCappedAndRejectsUnusableLoops() {
+        org.junit.Assert.assertEquals(0, app.spotwall.ui.ambientFrameCount(0))
+        org.junit.Assert.assertEquals(0, app.spotwall.ui.ambientFrameCount(60_000))
+        org.junit.Assert.assertEquals(96, app.spotwall.ui.ambientFrameCount(29_000))
+        org.junit.Assert.assertEquals(8, app.spotwall.ui.ambientFrameCount(500))
+    }
+}

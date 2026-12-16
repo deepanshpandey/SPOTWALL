@@ -18,6 +18,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.viewinterop.AndroidView
@@ -114,6 +115,10 @@ private class CanvasPlayer(
         }
     }
 
+    /** Playback position and loop length, for syncing the precomputed background. 0 when not ready. */
+    fun positionMs(): Long = try { if (prepared) player?.currentPosition?.toLong() ?: 0L else 0L } catch (_: IllegalStateException) { 0L }
+    fun durationMs(): Long = try { if (prepared) player?.duration?.toLong() ?: 0L else 0L } catch (_: IllegalStateException) { 0L }
+
     fun applyPlayState() {
         val p = player ?: return
         if (!prepared) return
@@ -175,11 +180,34 @@ fun CanvasVideo(
         val canvasPlayer = remember { CanvasPlayer(url, onFirstFrame = { ready = true }, onFailed = onFailed) }
         var view by remember { mutableStateOf<TextureView?>(null) }
         val ambientSink by rememberUpdatedState(onAmbient)
+        // The blurred background follows the video exactly. The first time round the loop, a tiny copy of the frame
+        // the video is showing is taken and stored by loop position; from then on the stored copies are replayed by
+        // the player's own position, with nothing left to read, decode or wait for.
         LaunchedEffect(ready) {
             if (!ready) return@LaunchedEffect
+            var table: Array<Bitmap?>? = null
+            var last = -1
             while (true) {
-                ambientSink?.let { sink -> view?.getBitmap(24, 43)?.let(sink) }
-                kotlinx.coroutines.delay(120)
+                withFrameNanos { }
+                val sink = ambientSink ?: continue
+                val dur = canvasPlayer.durationMs()
+                val n = ambientFrameCount(dur)
+                if (n == 0) {
+                    // Unknown or very long loop: no table, just follow the picture.
+                    view?.getBitmap(24, 43)?.let(sink)
+                    continue
+                }
+                val t = table?.takeIf { it.size == n } ?: arrayOfNulls<Bitmap>(n).also { table = it; last = -1 }
+                val i = loopFrameIndex(canvasPlayer.positionMs(), dur, n)
+                val stored = t[i]
+                if (stored != null) {
+                    if (i != last) { last = i; sink(stored) }
+                } else {
+                    val bmp = view?.getBitmap(24, 43) ?: continue
+                    t[i] = bmp
+                    last = i
+                    sink(bmp)
+                }
             }
         }
         DisposableEffect(Unit) {
