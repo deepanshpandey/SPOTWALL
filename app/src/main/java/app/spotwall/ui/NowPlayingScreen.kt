@@ -464,7 +464,8 @@ private fun MediaBackdrop(
     )
     // Velours' canvas background: a 24 px copy of the video frame, blown up, blurred, more saturated and darker, so
     // the screen takes the video's own colours (grey for a black-and-white video) and the picture fades into it.
-    var ambient by remember(videoUrl) { mutableStateOf<ImageBitmap?>(null) }
+    // Read while drawing, not while composing, so a new frame never triggers a recomposition.
+    val ambient = remember(videoUrl) { mutableStateOf<ImageBitmap?>(null) }
     Box(
         Modifier.fillMaxSize().drawBehind {
             if (landscape) {
@@ -482,13 +483,13 @@ private fun MediaBackdrop(
             }
         },
     ) {
-        val frame = ambient
-        if (landscape && showPicture && videoUrl != null && frame != null) {
+        if (landscape && showPicture && videoUrl != null) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { if (SoftShadowSupported) renderEffect = BlurEffect(AMBIENT_BLUR, AMBIENT_BLUR, TileMode.Clamp) }
                     .drawBehind {
+                        // Already blurred when it was stored; drawn smoothly scaled, with no GPU blur.
+                        val frame = ambient.value ?: return@drawBehind
                         drawImage(
                             frame,
                             dstSize = IntSize(size.width.toInt(), size.height.toInt()),
@@ -546,7 +547,7 @@ private fun MediaBackdrop(
                     )
                 }
             }
-            if (videoUrl != null) CanvasVideo(videoUrl, playing, onVideoFailed, Modifier.fillMaxSize(), yBias = yBias, onAmbient = { ambient = it.asImageBitmap() })
+            if (videoUrl != null) CanvasVideo(videoUrl, playing, onVideoFailed, Modifier.fillMaxSize(), yBias = yBias, onAmbient = { ambient.value = it.asImageBitmap() })
             if (!landscape) {
                 Box(
                     Modifier.fillMaxSize().drawBehind {
@@ -633,9 +634,6 @@ private fun CoverCard(art: ImageBitmap?, size: androidx.compose.ui.unit.Dp, modi
         }
     }
 }
-
-/** Blur radius (px) of the wash made from the video frame; large, so it reads as soft colour with no shapes. */
-private const val AMBIENT_BLUR = 180f
 
 /** Saturation ×1.6 and brightness ×0.6, the filter Velours puts on the blurred video background. */
 private val AmbientFilter = ColorMatrix().apply {

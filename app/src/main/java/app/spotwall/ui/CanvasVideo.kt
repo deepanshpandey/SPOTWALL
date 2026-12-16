@@ -194,7 +194,7 @@ fun CanvasVideo(
                 val n = ambientFrameCount(dur)
                 if (n == 0) {
                     // Unknown or very long loop: no table, just follow the picture.
-                    view?.getBitmap(24, 43)?.let(sink)
+                    view?.getBitmap(24, 43)?.let { sink(softenedAmbient(it)) }
                     continue
                 }
                 val t = table?.takeIf { it.size == n } ?: arrayOfNulls<Bitmap>(n).also { table = it; last = -1 }
@@ -203,7 +203,7 @@ fun CanvasVideo(
                 if (stored != null) {
                     if (i != last) { last = i; sink(stored) }
                 } else {
-                    val bmp = view?.getBitmap(24, 43) ?: continue
+                    val bmp = view?.getBitmap(24, 43)?.let(::softenedAmbient) ?: continue
                     t[i] = bmp
                     last = i
                     sink(bmp)
