@@ -172,19 +172,26 @@ fun CanvasVideo(
     yBias: Float = 0f,
     /** Called every ~120 ms with a 24 px copy of the current frame, for the blurred background (as Velours does). */
     onAmbient: ((Bitmap) -> Unit)? = null,
+    /** True once the first frame is on screen, so whatever sits under the video need not be drawn. */
+    onShown: ((Boolean) -> Unit)? = null,
+    /** 0 = hand frames over as they are (the GPU blurs them); above 0 = blur and bake each frame here, once. */
+    cpuBlurRadius: Int = 0,
 ) {
     key(url) {
         var ready by remember { mutableStateOf(false) }
         // Shown the moment the first frame is ready (no fade), as in Velours.
         val alpha = if (ready) 1f else 0f
+        val shownSink by rememberUpdatedState(onShown)
+        LaunchedEffect(ready) { shownSink?.invoke(ready) }
         val canvasPlayer = remember { CanvasPlayer(url, onFirstFrame = { ready = true }, onFailed = onFailed) }
         var view by remember { mutableStateOf<TextureView?>(null) }
         val ambientSink by rememberUpdatedState(onAmbient)
         // The blurred background follows the video exactly. The first time round the loop, a tiny copy of the frame
         // the video is showing is taken and stored by loop position; from then on the stored copies are replayed by
         // the player's own position, with nothing left to read, decode or wait for.
-        LaunchedEffect(ready) {
+        LaunchedEffect(ready, cpuBlurRadius) {
             if (!ready) return@LaunchedEffect
+            fun finish(b: Bitmap) = if (cpuBlurRadius > 0) softenedAmbient(b, cpuBlurRadius) else b
             var table: Array<Bitmap?>? = null
             var last = -1
             while (true) {
@@ -194,7 +201,7 @@ fun CanvasVideo(
                 val n = ambientFrameCount(dur)
                 if (n == 0) {
                     // Unknown or very long loop: no table, just follow the picture.
-                    view?.getBitmap(24, 43)?.let { sink(softenedAmbient(it)) }
+                    view?.getBitmap(24, 43)?.let { sink(finish(it)) }
                     continue
                 }
                 val t = table?.takeIf { it.size == n } ?: arrayOfNulls<Bitmap>(n).also { table = it; last = -1 }
@@ -203,7 +210,7 @@ fun CanvasVideo(
                 if (stored != null) {
                     if (i != last) { last = i; sink(stored) }
                 } else {
-                    val bmp = view?.getBitmap(24, 43)?.let(::softenedAmbient) ?: continue
+                    val bmp = view?.getBitmap(24, 43)?.let(::finish) ?: continue
                     t[i] = bmp
                     last = i
                     sink(bmp)

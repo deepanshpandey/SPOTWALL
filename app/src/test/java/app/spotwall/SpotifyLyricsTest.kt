@@ -108,10 +108,16 @@ class BoxBlurTest {
         val px = IntArray(9 * 9) { 0xFF000000.toInt() }
         px[4 * 9 + 4] = 0xFFFFFFFF.toInt()
         val out = app.spotwall.ui.boxBlur(px, 9, 9, 2)
-        val centre = out[4 * 9 + 4] and 0xFF
-        val beside = out[4 * 9 + 5] and 0xFF
-        org.junit.Assert.assertTrue(centre in 1..254)        // softened, not erased
-        org.junit.Assert.assertTrue(beside > 0)              // spilled to a neighbour
+        org.junit.Assert.assertTrue((out[4 * 9 + 4] and 0xFF) in 1..254)
+        org.junit.Assert.assertTrue((out[4 * 9 + 5] and 0xFF) > 0)
         org.junit.Assert.assertTrue(out.all { (it ushr 24) == 0xFF })
+    }
+
+    @org.junit.Test
+    fun cpuRadiusFollowsTheSliderAndStaysInRange() {
+        org.junit.Assert.assertEquals(3, app.spotwall.ui.cpuBlurRadius(180f))
+        org.junit.Assert.assertEquals(1, app.spotwall.ui.cpuBlurRadius(40f))
+        org.junit.Assert.assertEquals(5, app.spotwall.ui.cpuBlurRadius(320f))
+        org.junit.Assert.assertEquals(6, app.spotwall.ui.cpuBlurRadius(5_000f))
     }
 }

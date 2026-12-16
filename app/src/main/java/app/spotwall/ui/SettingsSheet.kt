@@ -94,6 +94,8 @@ class SheetActions(
     val onLyricsUrl: (String) -> Unit,
     val onCanvasFullscreen: (Boolean) -> Unit,
     val onCanvasYOffset: (Float) -> Unit,
+    val onAmbientMode: (app.spotwall.AmbientMode) -> Unit,
+    val onAmbientBlur: (Float) -> Unit,
     val onCanvasLyricsShadow: (Boolean) -> Unit,
     val onArtUncropped: (Boolean) -> Unit,
     val onGlow: (Boolean) -> Unit,
@@ -288,6 +290,15 @@ fun SettingsScreen(
                                     "Landscape: spread the Canvas video over the whole screen, behind the lyrics",
                                     settings.canvasFullscreen, tint, actions.onCanvasFullscreen,
                                 )
+                                Divider()
+                                SliderRow(
+                                    "Background blur", "${settings.ambientBlur.toInt()}",
+                                    ((settings.ambientBlur - SettingsState.AMBIENT_BLUR_MIN) /
+                                        (SettingsState.AMBIENT_BLUR_MAX - SettingsState.AMBIENT_BLUR_MIN)).coerceIn(0f, 1f),
+                                    tint,
+                                ) { actions.onAmbientBlur(SettingsState.AMBIENT_BLUR_MIN + it * (SettingsState.AMBIENT_BLUR_MAX - SettingsState.AMBIENT_BLUR_MIN)) }
+                                Divider()
+                                AmbientModeRow(settings.ambientMode, actions.onAmbientMode)
                                 AnimatedVisibility(
                                     settings.canvasFullscreen,
                                     enter = expandVertically(tween(220)) + fadeIn(),
@@ -769,6 +780,49 @@ private fun CanvasSourcePicker(
                             style = TextStyle(Text2, 12.sp),
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/** Picks how the Canvas background is blurred: GPU (smoothest), CPU (lightest) or a hybrid of the two. */
+@Composable
+private fun AmbientModeRow(mode: app.spotwall.AmbientMode, onPick: (app.spotwall.AmbientMode) -> Unit) {
+    val modes = app.spotwall.AmbientMode.values()
+    val labels = listOf("GPU", "CPU", "Hybrid")
+    Column(Modifier.fillMaxWidth().padding(vertical = 13.dp)) {
+        BasicText("Background blur method", style = TextStyle(Text0, 15.sp, FontWeight.Medium))
+        Spacer(Modifier.height(4.dp))
+        BasicText(
+            when (mode) {
+                app.spotwall.AmbientMode.Gpu -> "Blurred on the GPU every frame: the smoothest look, heaviest on a slower tablet."
+                app.spotwall.AmbientMode.Cpu -> "Blurred once per frame on the CPU: the lightest, so the smoothest video, but it can show faint colour banding."
+                app.spotwall.AmbientMode.Hybrid -> "CPU-prepared frames with a lighter GPU blur on top, to smooth out the banding."
+            },
+            style = TextStyle(Text2, 12.sp, lineHeight = 17.sp),
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.White.copy(alpha = 0.07f))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            modes.forEachIndexed { i, m ->
+                val selected = m == mode
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                        .clickableNoRipple { onPick(m) }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText(labels[i], style = TextStyle(if (selected) Text0 else Text2, 13.sp, FontWeight.SemiBold))
                 }
             }
         }

@@ -70,13 +70,17 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.lerp
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.runtime.State
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -92,6 +96,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.spotwall.AmbientMode
 import app.spotwall.AppViewModel
 import app.spotwall.CanvasStatus
 import app.spotwall.LyricsUi
@@ -275,6 +280,8 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
             showPicture = !uncropped,
             yBias = if (canvasFull) settings.canvasYOffset else 0f,
             veil = canvasFull && settings.canvasLyricsShadow,
+            ambientMode = settings.ambientMode,
+            blurRadius = settings.ambientBlur,
         ) { failedUrl = videoUrl }
 
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -372,6 +379,8 @@ fun NowPlayingScreen(vm: AppViewModel, onLogout: () -> Unit, onShowIntro: () -> 
                 onLyricsUrl = vm.settings::setLyricsUrl,
                 onCanvasFullscreen = vm.settings::setCanvasFullscreen,
                 onCanvasYOffset = vm.settings::setCanvasYOffset,
+                onAmbientMode = vm.settings::setAmbientMode,
+                onAmbientBlur = vm.settings::setAmbientBlur,
                 onCanvasLyricsShadow = vm.settings::setCanvasLyricsShadow,
                 onArtUncropped = vm.settings::setArtUncropped,
                 onGlow = vm.settings::setGlow,
@@ -453,6 +462,10 @@ private fun MediaBackdrop(
     yBias: Float,
     /** Darken the lyrics side while the Canvas fills the screen, so the lyrics stay readable over the video. */
     veil: Boolean,
+    /** How the Canvas background is blurred (GPU, CPU, or a hybrid of both). */
+    ambientMode: AmbientMode,
+    /** GPU blur radius of the Canvas background; the CPU mode maps it to a matching strength. */
+    blurRadius: Float,
     onVideoFailed: () -> Unit,
 ) {
     // 0 = square picture blended into the background, 1 = picture over the whole screen.
@@ -466,8 +479,20 @@ private fun MediaBackdrop(
     // the screen takes the video's own colours (grey for a black-and-white video) and the picture fades into it.
     // Read while drawing, not while composing, so a new frame never triggers a recomposition.
     val ambient = remember(videoUrl) { mutableStateOf<ImageBitmap?>(null) }
+    // CPU-prepared frames are the base in CPU and hybrid modes; the GPU blur runs in GPU mode (full radius) and hybrid
+    // mode (a lighter pass that smooths the banding the CPU frames can show).
+    val cpuBase = ambientMode != AmbientMode.Gpu
+    val gpuRadius = when (ambientMode) {
+        AmbientMode.Gpu -> blurRadius
+        AmbientMode.Hybrid -> (blurRadius * 0.35f).coerceAtLeast(20f)
+        AmbientMode.Cpu -> 0f
+    }
+    val screen = LocalWindowInfo.current.containerSize
+    val videoShown = remember(videoUrl) { mutableStateOf(false) }
     Box(
         Modifier.fillMaxSize().drawBehind {
+            // The video background covers the whole screen; painting this underneath it would only waste fill rate.
+            if (landscape && showPicture && videoUrl != null && ambient.value != null) return@drawBehind
             if (landscape) {
                 drawRect(
                     Brush.horizontalGradient(
@@ -487,9 +512,15 @@ private fun MediaBackdrop(
             Box(
                 Modifier
                     .fillMaxSize()
+                    // GPU mode: a real blur on the tiny frame blown up to the screen gives smooth, band-free colour.
+                    .graphicsLayer { if (gpuRadius > 0f && SoftShadowSupported) renderEffect = BlurEffect(gpuRadius, gpuRadius, TileMode.Clamp) }
                     .drawBehind {
-                        // Already blurred when it was stored; drawn smoothly scaled, with no GPU blur.
                         val frame = ambient.value ?: return@drawBehind
+                        if (cpuBase) {
+                            // Already blurred and baked when it was stored: one plain image draw.
+                            drawImage(frame, dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.Low)
+                            return@drawBehind
+                        }
                         drawImage(
                             frame,
                             dstSize = IntSize(size.width.toInt(), size.height.toInt()),
@@ -526,7 +557,7 @@ private fun MediaBackdrop(
                                 val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
                                 layout(w, h) { placeable.place(0, 0) }
                             }
-                            .feather { spreadState.value }
+                            .then(if (videoUrl == null || ambientMode != AmbientMode.Cpu) Modifier.feather { spreadState.value } else Modifier)
                     } else {
                         // Portrait: the cover is a fixed-height block at the top (grows to the whole screen when
                         // the lyrics are hidden), so the lyrics below never sit on top of it.
@@ -538,8 +569,9 @@ private fun MediaBackdrop(
                     },
                 ),
         ) {
+            // Not drawn once the video is showing: a second full-size picture under it only costs fill rate.
             Crossfade(art, animationSpec = tween(700), label = "backdropArt") { img ->
-                if (img != null) {
+                if (img != null && !videoShown.value) {
                     Image(
                         img, null, Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
@@ -547,7 +579,8 @@ private fun MediaBackdrop(
                     )
                 }
             }
-            if (videoUrl != null) CanvasVideo(videoUrl, playing, onVideoFailed, Modifier.fillMaxSize(), yBias = yBias, onAmbient = { ambient.value = it.asImageBitmap() })
+            if (videoUrl != null) CanvasVideo(videoUrl, playing, onVideoFailed, Modifier.fillMaxSize(), yBias = yBias, onAmbient = { ambient.value = it.asImageBitmap() }, onShown = { videoShown.value = it }, cpuBlurRadius = if (cpuBase) cpuBlurRadius(blurRadius) else 0)
+            if (landscape && videoUrl != null && ambientMode == AmbientMode.Cpu) AmbientFade(ambient, { spreadState.value }, screen)
             if (!landscape) {
                 Box(
                     Modifier.fillMaxSize().drawBehind {
@@ -635,7 +668,38 @@ private fun CoverCard(art: ImageBitmap?, size: androidx.compose.ui.unit.Dp, modi
     }
 }
 
-/** Saturation ×1.6 and brightness ×0.6, the filter Velours puts on the blurred video background. */
+/**
+ * CPU mode only: fades a playing video into the background without an offscreen layer. The background image itself is
+ * drawn over the video's right half with a rising opacity (Velours' mask curve), so the video dissolves into exactly
+ * what lies behind it: one shader draw instead of rendering the whole pane to a buffer on every video frame.
+ */
+@Composable
+private fun AmbientFade(ambient: State<ImageBitmap?>, spread: () -> Float, screen: IntSize) {
+    Box(
+        Modifier.fillMaxSize().drawWithCache {
+            val frame = ambient.value
+            val visible = spread()
+            if (frame == null || visible >= 1f || screen.width == 0) {
+                onDrawBehind { }
+            } else {
+                val bmp = frame.asAndroidBitmap()
+                val image = android.graphics.BitmapShader(bmp, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
+                image.setLocalMatrix(android.graphics.Matrix().apply { setScale(screen.width / bmp.width.toFloat(), screen.height / bmp.height.toFloat()) })
+                // How much of the video is still visible at each stop; the fade is 1 - that.
+                val stops = floatArrayOf(0f, 0.50f, 0.59f, 0.68f, 0.78f, 0.88f, 0.97f, 1f)
+                val seen = floatArrayOf(1f, 1f, 0.80f, 0.55f, 0.28f, 0.08f, 0f, 0f)
+                val colors = IntArray(stops.size) { i ->
+                    android.graphics.Color.argb(((1f - seen[i]) * (1f - visible) * 255f).toInt(), 0, 0, 0)
+                }
+                val fade = android.graphics.LinearGradient(0f, 0f, size.width, 0f, colors, stops, android.graphics.Shader.TileMode.CLAMP)
+                val brush = ShaderBrush(android.graphics.ComposeShader(image, fade, android.graphics.PorterDuff.Mode.DST_IN))
+                onDrawBehind { drawRect(brush) }
+            }
+        },
+    )
+}
+
+/** Saturation x1.6 and brightness x0.6, the filter Velours puts on the blurred video background. */
 private val AmbientFilter = ColorMatrix().apply {
     setToSaturation(1.6f)
     timesAssign(ColorMatrix(floatArrayOf(0.6f, 0f, 0f, 0f, 0f, 0f, 0.6f, 0f, 0f, 0f, 0f, 0f, 0.6f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))

@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -324,7 +325,22 @@ private class GlowLayers(
     val tight: GraphicsLayer,
     val wide: GraphicsLayer,
     val cutOut: GraphicsLayer,
-)
+) {
+    /** When the layers were last redrawn, and for which text layout and padding. */
+    var recordedAt = 0L
+    var recordedFor: TextLayoutResult? = null
+    var recordedPad = -1
+}
+
+/**
+ * The halo is rebuilt about 15 times a second, not on every screen frame: it changes slowly (words light over about
+ * a third of a second), and the blur layers are the most expensive thing on screen for a modest GPU. Between
+ * rebuilds the finished layer is simply drawn again.
+ */
+private const val GLOW_REFRESH_MS = 66L
+
+/** The halo layers are stored at this fraction of full size. */
+private const val GLOW_SCALE = 0.5f
 
 /**
  * Draws the Velours bloom for the lit words of the active line: a white halo made of a tight glow (the
@@ -347,86 +363,103 @@ private fun DrawScope.drawWordGlow(
     val tightR = fontPx * 0.12f * spread
     val wideR = fontPx * 0.45f * spread
     val pad = (wideR * 3f).toInt().coerceAtLeast(8)
+    // Everything is built in full-size coordinates but stored at half size: the halo is a heavy blur, so a quarter of the
+    // pixels is invisible to the eye and four times cheaper to render on a modest GPU.
     val bounds = IntSize(size.width.toInt() + 2 * pad, size.height.toInt() + 2 * pad)
+    val q = GLOW_SCALE
+    val small = IntSize((bounds.width * q).toInt().coerceAtLeast(1), (bounds.height * q).toInt().coerceAtLeast(1))
 
-    // Vertical band of the lit words; the halo is kept inside it (plus one wide radius).
-    var rowTop = Float.MAX_VALUE
-    var rowBottom = -Float.MAX_VALUE
-    layers.source.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-    layers.source.record(this, layoutDirection, bounds) {
-        translate(pad.toFloat(), pad.toFloat()) {
-            for (i in words.indices) {
-                val a = state.alpha[i]
-                if (a < 0.01f) continue
-                val bbox = wordBounds(layout, words[i]) ?: continue
-                val line = layout.getLineForOffset(words[i].first)
-                val lineTop = layout.getLineTop(line)
-                val lineBottom = layout.getLineBottom(line)
-                if (lineTop < rowTop) rowTop = lineTop
-                if (lineBottom > rowBottom) rowBottom = lineBottom
-                // The word comes from the very same layout as the visible line, so mixed scripts (Devanagari next to
-                // Latin) line up exactly. A tight box keeps neighbouring words out; the blur happens afterwards,
-                // so the halo itself is not cut off by the box.
-                val m = fontPx * 0.05f
-                clipRect(bbox.left - m, lineTop - fontPx * 0.12f, bbox.right + m, lineBottom + fontPx * 0.12f) {
-                    drawText(layout, color = glow.copy(alpha = a))
+    val now = android.os.SystemClock.uptimeMillis()
+    val stale = now - layers.recordedAt >= GLOW_REFRESH_MS || layers.recordedFor !== layout || layers.recordedPad != pad
+    if (stale) {
+        // Vertical band of the lit words; the halo is kept inside it (plus one wide radius).
+        var rowTop = Float.MAX_VALUE
+        var rowBottom = -Float.MAX_VALUE
+        layers.source.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+        layers.source.record(this, layoutDirection, small) {
+          scale(q, q, Offset.Zero) {
+            translate(pad.toFloat(), pad.toFloat()) {
+                for (i in words.indices) {
+                    val a = state.alpha[i]
+                    if (a < 0.01f) continue
+                    val bbox = wordBounds(layout, words[i]) ?: continue
+                    val line = layout.getLineForOffset(words[i].first)
+                    val lineTop = layout.getLineTop(line)
+                    val lineBottom = layout.getLineBottom(line)
+                    if (lineTop < rowTop) rowTop = lineTop
+                    if (lineBottom > rowBottom) rowBottom = lineBottom
+                    // The word comes from the very same layout as the visible line, so mixed scripts (Devanagari next to
+                    // Latin) line up exactly. A tight box keeps neighbouring words out; the blur happens afterwards,
+                    // so the halo itself is not cut off by the box.
+                    val m = fontPx * 0.05f
+                    clipRect(bbox.left - m, lineTop - fontPx * 0.12f, bbox.right + m, lineBottom + fontPx * 0.12f) {
+                        drawText(layout, color = glow.copy(alpha = a))
+                    }
                 }
             }
+          }
         }
-    }
-    if (rowTop == Float.MAX_VALUE) return
+        if (rowTop == Float.MAX_VALUE) return
 
-    layers.tight.renderEffect = BlurEffect(tightR, tightR, TileMode.Decal)
-    layers.tight.alpha = 0.9f
-    layers.tight.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-    layers.tight.record(this, layoutDirection, bounds) { drawLayer(layers.source) }
+        layers.tight.renderEffect = BlurEffect(tightR * q, tightR * q, TileMode.Decal)
+        layers.tight.alpha = 0.9f
+        layers.tight.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+        layers.tight.record(this, layoutDirection, small) { drawLayer(layers.source) }
 
-    layers.wide.renderEffect = BlurEffect(wideR, wideR, TileMode.Decal)
-    layers.wide.alpha = 0.55f
-    layers.wide.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-    layers.wide.record(this, layoutDirection, bounds) { drawLayer(layers.source) }
+        // The wide halo is a very large blur, so it is built at a quarter of full size (half of the half-size source).
+        val tiny = IntSize((small.width / 2).coerceAtLeast(1), (small.height / 2).coerceAtLeast(1))
+        layers.wide.renderEffect = BlurEffect(wideR * q / 2f, wideR * q / 2f, TileMode.Decal)
+        layers.wide.alpha = 0.55f
+        layers.wide.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+        layers.wide.record(this, layoutDirection, tiny) { scale(0.5f, 0.5f, Offset.Zero) { drawLayer(layers.source) } }
 
-    layers.cutOut.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-    layers.cutOut.record(this, layoutDirection, bounds) {
-        drawLayer(layers.tight)
-        drawLayer(layers.wide)
-        // Keep the halo to the lit words' own row: it fades out just above and below it, so it never lights the
-        // neighbouring lines.
-        val fade = fontPx * 0.35f
-        val top = pad + rowTop
-        val bottom = pad + rowBottom
-        val h = bounds.height.toFloat()
-        val y0 = (top - fade).coerceAtLeast(0f)
-        val y3 = (bottom + fade).coerceAtMost(h)
-        val span = (y3 - y0).coerceAtLeast(1f)
-        fun at(y: Float) = ((y - y0) / span).coerceIn(0f, 1f)
-        drawRect(
-            Brush.verticalGradient(
-                0f to Color.Transparent,
-                at(top + fontPx * 0.05f) to Color.Black,
-                at(bottom - fontPx * 0.05f) to Color.Black,
-                1f to Color.Transparent,
-                startY = y0, endY = y3,
-            ),
-            Offset(0f, y0), Size(bounds.width.toFloat(), y3 - y0),
-            blendMode = BlendMode.DstIn,
-        )
-        // Nothing survives outside the band.
-        drawRect(Color.Transparent, Offset.Zero, Size(bounds.width.toFloat(), y0), blendMode = BlendMode.DstIn)
-        drawRect(Color.Transparent, Offset(0f, y3), Size(bounds.width.toFloat(), h - y3), blendMode = BlendMode.DstIn)
-        // The picture sits to the left of the lyrics: let the halo die out toward it instead of washing over it.
-        drawRect(
-            Brush.horizontalGradient(
-                0f to Color.Transparent, 1f to Color.Black,
-                startX = pad - fontPx * 0.1f, endX = pad + fontPx * 0.7f,
-            ),
-            blendMode = BlendMode.DstIn,
-        )
-        translate(pad.toFloat(), pad.toFloat()) {
-            drawText(layout, color = Color.Black, blendMode = BlendMode.DstOut)
+        layers.cutOut.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+        layers.cutOut.record(this, layoutDirection, small) {
+            drawLayer(layers.tight)
+            scale(2f, 2f, Offset.Zero) { drawLayer(layers.wide) }
+            scale(q, q, Offset.Zero) {
+            // Keep the halo to the lit words' own row: it fades out just above and below it, so it never lights the
+            // neighbouring lines.
+            val fade = fontPx * 0.35f
+            val top = pad + rowTop
+            val bottom = pad + rowBottom
+            val h = bounds.height.toFloat()
+            val y0 = (top - fade).coerceAtLeast(0f)
+            val y3 = (bottom + fade).coerceAtMost(h)
+            val span = (y3 - y0).coerceAtLeast(1f)
+            fun at(y: Float) = ((y - y0) / span).coerceIn(0f, 1f)
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    at(top + fontPx * 0.05f) to Color.Black,
+                    at(bottom - fontPx * 0.05f) to Color.Black,
+                    1f to Color.Transparent,
+                    startY = y0, endY = y3,
+                ),
+                Offset(0f, y0), Size(bounds.width.toFloat(), y3 - y0),
+                blendMode = BlendMode.DstIn,
+            )
+            // Nothing survives outside the band.
+            drawRect(Color.Transparent, Offset.Zero, Size(bounds.width.toFloat(), y0), blendMode = BlendMode.DstIn)
+            drawRect(Color.Transparent, Offset(0f, y3), Size(bounds.width.toFloat(), h - y3), blendMode = BlendMode.DstIn)
+            // The picture sits to the left of the lyrics: let the halo die out toward it instead of washing over it.
+            drawRect(
+                Brush.horizontalGradient(
+                    0f to Color.Transparent, 1f to Color.Black,
+                    startX = pad - fontPx * 0.1f, endX = pad + fontPx * 0.7f,
+                ),
+                blendMode = BlendMode.DstIn,
+            )
+            translate(pad.toFloat(), pad.toFloat()) {
+                drawText(layout, color = Color.Black, blendMode = BlendMode.DstOut)
+            }
+            }
         }
+        layers.recordedAt = now
+        layers.recordedFor = layout
+        layers.recordedPad = pad
     }
-    translate(-pad.toFloat(), -pad.toFloat()) { drawLayer(layers.cutOut) }
+    translate(-pad.toFloat(), -pad.toFloat()) { scale(1f / q, 1f / q, Offset.Zero) { drawLayer(layers.cutOut) } }
 }
 
 /**

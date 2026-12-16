@@ -6,6 +6,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/**
+ * How the Canvas background is blurred.
+ * - [Gpu]: a real blur on the GPU every frame. Smoothest and best looking, heaviest on a slow GPU.
+ * - [Cpu]: each frame is blurred once on the CPU when it is stored. Lightest, so the smoothest video, but it can show
+ *   faint colour banding.
+ * - [Hybrid]: CPU-prepared frames as the base, plus a lighter GPU blur on top to smooth the banding out.
+ */
+enum class AmbientMode { Gpu, Cpu, Hybrid }
+
 /** User-tweakable options, all reachable from the long-press sheet. */
 data class SettingsState(
     val canvasEnabled: Boolean = true,
@@ -20,6 +29,10 @@ data class SettingsState(
     val canvasFullscreen: Boolean = false,
     /** Vertical crop offset for the landscape canvas/cover, -1 (top) to +1 (bottom), default 0 (center). */
     val canvasYOffset: Float = 0f,
+    /** How the Canvas background is blurred; see [AmbientMode]. */
+    val ambientMode: AmbientMode = AmbientMode.Hybrid,
+    /** Blur radius of the Canvas background, in GPU pixels. The CPU mode maps it to a matching strength. */
+    val ambientBlur: Float = AMBIENT_BLUR_DEFAULT,
     /** Draw a legibility veil over the lyrics pane when full-screen canvas is on in landscape. */
     val canvasLyricsShadow: Boolean = true,
     /** Fetch Spotify's own synced lyrics first (LRCLIB stays the fallback). Off by default; unofficial. */
@@ -45,6 +58,9 @@ data class SettingsState(
     val lyricsScale: Float = 1f,
 ) {
     companion object {
+        const val AMBIENT_BLUR_DEFAULT = 180f
+        const val AMBIENT_BLUR_MIN = 40f
+        const val AMBIENT_BLUR_MAX = 320f
         const val SCALE_MIN = 0.7f
         const val SCALE_MAX = 1.5f
     }
@@ -73,6 +89,9 @@ class Settings(context: Context) {
             else !prefs.getString(CANVAS_URL, "").isNullOrBlank(),
             canvasFullscreen = prefs.getBoolean(CANVAS_FULLSCREEN, false),
             canvasYOffset = prefs.getFloat(CANVAS_Y_OFFSET, 0f).coerceIn(-1f, 1f),
+            ambientMode = AmbientMode.values().firstOrNull { it.name == prefs.getString(AMBIENT_MODE, null) } ?: AmbientMode.Hybrid,
+            ambientBlur = prefs.getFloat(AMBIENT_BLUR, SettingsState.AMBIENT_BLUR_DEFAULT)
+                .coerceIn(SettingsState.AMBIENT_BLUR_MIN, SettingsState.AMBIENT_BLUR_MAX),
             canvasLyricsShadow = prefs.getBoolean(CANVAS_LYRICS_SHADOW, true),
             spotifyLyrics = prefs.getBoolean(SPOTIFY_LYRICS, false),
             lyricsUseService = prefs.getBoolean(LYRICS_USE_SERVICE, false),
@@ -96,6 +115,11 @@ class Settings(context: Context) {
     fun setCanvasUrl(v: String) = update({ copy(canvasUrl = v.trim()) }) { putString(CANVAS_URL, v.trim()) }
     fun setCanvasUseService(v: Boolean) = update({ copy(canvasUseService = v) }) { putBoolean(CANVAS_USE_SERVICE, v) }
     fun setCanvasFullscreen(v: Boolean) = update({ copy(canvasFullscreen = v) }) { putBoolean(CANVAS_FULLSCREEN, v) }
+    fun setAmbientMode(v: AmbientMode) = update({ copy(ambientMode = v) }) { putString(AMBIENT_MODE, v.name) }
+    fun setAmbientBlur(v: Float) {
+        val c = v.coerceIn(SettingsState.AMBIENT_BLUR_MIN, SettingsState.AMBIENT_BLUR_MAX)
+        update({ copy(ambientBlur = c) }) { putFloat(AMBIENT_BLUR, c) }
+    }
     fun setCanvasYOffset(v: Float) {
         val c = v.coerceIn(-1f, 1f)
         update({ copy(canvasYOffset = c) }) { putFloat(CANVAS_Y_OFFSET, c) }
@@ -133,6 +157,8 @@ class Settings(context: Context) {
         const val CANVAS_USE_SERVICE = "canvas_use_service"
         const val CANVAS_FULLSCREEN = "canvas_fullscreen"
         const val CANVAS_Y_OFFSET = "canvas_y_offset"
+        const val AMBIENT_MODE = "ambient_mode"
+        const val AMBIENT_BLUR = "ambient_blur"
         const val CANVAS_LYRICS_SHADOW = "canvas_lyrics_shadow"
         const val ART_UNCROPPED = "art_uncropped"
         const val SPOTIFY_LYRICS = "spotify_lyrics"
